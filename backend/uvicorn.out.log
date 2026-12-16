@@ -1,0 +1,12 @@
+INFO:     127.0.0.1:63450 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63451 - "POST /auth/login HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63453 - "POST /auth/login HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63454 - "GET /auth/me HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63454 - "GET /patients/search?q=carter HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63454 - "GET /patients/search?q=100004 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63454 - "GET /encounters?patient_id=1 HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:63454 - "GET /encounters/?patient_id=1 HTTP/1.1" 401 Unauthorized
+INFO:     127.0.0.1:63492 - "POST /auth/login HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63493 - "GET /encounters?patient_id=1 HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:63494 - "GET /vitals?encounter_id=1 HTTP/1.1" 307 Temporary Redirect
+INFO:     127.0.0.1:63495 - "GET /prescriptions?encounter_id=1 HTTP/1.1" 307 Temporary Redirect
