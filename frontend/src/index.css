@@ -1,0 +1,86 @@
+@import 'tailwindcss';
+
+/*
+ * Design tokens for the clinical theme. Tailwind v4 reads these from the
+ * `@theme` block and generates matching utility classes (e.g. bg-brand-600).
+ */
+@theme {
+  --color-brand-50: #eef7f6;
+  --color-brand-100: #d6ece9;
+  --color-brand-200: #aed9d4;
+  --color-brand-300: #7dbfb9;
+  --color-brand-400: #4fa39c;
+  --color-brand-500: #2f8880;
+  --color-brand-600: #226d67;
+  --color-brand-700: #1d5752;
+  --color-brand-800: #1a4642;
+  --color-brand-900: #123230;
+  --color-ink-950: #0b1f2a;
+
+  --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+}
+
+:root {
+  color-scheme: light;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background-color: #f6f8fa;
+  color: #1e293b;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Subtle scrollbars that suit a clinical UI. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #cbd5e1 transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: #cbd5e1;
+  border-radius: 9999px;
+}
+
+@keyframes emr-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: emr-fade-in 0.22s ease-out both;
+}
+
+@keyframes emr-scale-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.animate-scale-in {
+  animation: emr-scale-in 0.18s ease-out both;
+}

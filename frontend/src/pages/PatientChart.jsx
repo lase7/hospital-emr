@@ -1,0 +1,514 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { Link, useNavigate, useParams } from 'react-router-dom'
+import {
+  Activity,
+  AlertTriangle,
+  ArrowLeft,
+  BadgeCheck,
+  CalendarDays,
+  ClipboardList,
+  Droplet,
+  FilePlus2,
+  Phone,
+  Pill,
+  Plus,
+  ShieldCheck,
+  Stethoscope,
+  User,
+} from 'lucide-react'
+import api, { getErrorMessage } from '../api/client'
+import { Alert, Badge, Card, CardHeader, EmptyState, FullPageLoader, StatusBadge } from '../components/ui'
+import NewEncounterForm from '../components/NewEncounterForm'
+import VitalsForm from '../components/VitalsForm'
+import PrescriptionForm from '../components/PrescriptionForm'
+import { calculateAge, formatDate, formatDateTime, hasAllergies, initials, patientName } from '../lib/format'
+
+function DemographicItem({ icon: Icon, label, value }) {
+  return (
+    <div className="flex items-start gap-3">
+      <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-slate-500">
+        <Icon className="h-4 w-4" />
+      </span>
+      <div className="min-w-0">
+        <p className="text-[11px] font-medium uppercase tracking-wide text-slate-400">
+          {label}
+        </p>
+        <p className="truncate text-sm font-medium capitalize text-slate-700">{value || '—'}</p>
+      </div>
+    </div>
+  )
+}
+
+function VitalStat({ label, value, unit, tone = 'slate' }) {
+  const tones = {
+    slate: 'text-slate-800',
+    red: 'text-rose-600',
+    green: 'text-emerald-600',
+    brand: 'text-brand-700',
+  }
+  return (
+    <div className="rounded-lg bg-slate-50 px-3 py-2 text-center">
+      <p className="text-[10px] font-medium uppercase tracking-wide text-slate-400">{label}</p>
+      <p className={`text-sm font-semibold ${tones[tone]}`}>
+        {value ?? '—'}
+        {value != null && unit ? (
+          <span className="ml-0.5 text-[10px] font-normal text-slate-400">{unit}</span>
+        ) : null}
+      </p>
+    </div>
+  )
+}
+
+function vitalsTone(type, value) {
+  if (value == null) return 'slate'
+  if (type === 'spo2') return value < 95 ? 'red' : 'green'
+  if (type === 'hr') return value > 100 || value < 60 ? 'red' : 'slate'
+  if (type === 'bp') return value >= 140 ? 'red' : 'slate'
+  return 'slate'
+}
+
+export default function PatientChart() {
+  const { patientId } = useParams()
+  const navigate = useNavigate()
+
+  const [patient, setPatient] = useState(null)
+  const [encounters, setEncounters] = useState([])
+  const [vitalsByEncounter, setVitalsByEncounter] = useState({})
+  const [rxByEncounter, setRxByEncounter] = useState({})
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  const [encounterModal, setEncounterModal] = useState(false)
+  const [vitalsModalEncounter, setVitalsModalEncounter] = useState(null)
+  const [rxModalEncounter, setRxModalEncounter] = useState(null)
+
+  const loadChart = useCallback(async () => {
+    try {
+      const patientRes = await api.get(`/patients/${patientId}`)
+      setPatient(patientRes.data)
+
+      const encountersRes = await api.get('/encounters/', {
+        params: { patient_id: patientId, limit: 200 },
+      })
+      const encounterList = encountersRes.data
+      setEncounters(encounterList)
+
+      const [vitalsLists, rxLists] = await Promise.all([
+        Promise.all(
+          encounterList.map((enc) =>
+            api.get('/vitals/', { params: { encounter_id: enc.id } }).then((r) => r.data),
+          ),
+        ),
+        Promise.all(
+          encounterList.map((enc) =>
+            api
+              .get('/prescriptions/', { params: { encounter_id: enc.id } })
+              .then((r) => r.data),
+          ),
+        ),
+      ])
+
+      const vitalsMap = {}
+      const rxMap = {}
+      encounterList.forEach((enc, index) => {
+        vitalsMap[enc.id] = vitalsLists[index]
+        rxMap[enc.id] = rxLists[index]
+      })
+      setVitalsByEncounter(vitalsMap)
+      setRxByEncounter(rxMap)
+      setError('')
+    } catch (err) {
+      setError(getErrorMessage(err))
+    } finally {
+      setLoading(false)
+    }
+  }, [patientId])
+
+  useEffect(() => {
+    setLoading(true)
+    loadChart()
+  }, [loadChart])
+
+  // Flatten all vitals across encounters, newest first.
+  const vitalsHistory = useMemo(() => {
+    return encounters
+      .flatMap((enc) =>
+        (vitalsByEncounter[enc.id] ?? []).map((record) => ({ ...record, encounter: enc })),
+      )
+      .sort((a, b) => new Date(b.recorded_at) - new Date(a.recorded_at))
+  }, [encounters, vitalsByEncounter])
+
+  const latestVitals = vitalsHistory[0]
+  const openEncounters = encounters.filter((enc) => enc.status === 'open').length
+  const totalPrescriptions = Object.values(rxByEncounter).reduce(
+    (sum, list) => sum + list.length,
+    0,
+  )
+
+  if (loading) return <FullPageLoader label="Loading patient chart…" />
+
+  if (error && !patient) {
+    return (
+      <div className="mx-auto max-w-lg space-y-4 py-16">
+        <Alert tone="red">{error}</Alert>
+        <Link
+          to="/patients"
+          className="inline-flex items-center gap-2 text-sm font-medium text-brand-600 hover:text-brand-700"
+        >
+          <ArrowLeft className="h-4 w-4" /> Back to Patient Directory
+        </Link>
+      </div>
+    )
+  }
+
+  const allergyFlag = hasAllergies(patient?.allergies)
+
+  return (
+    <div className="animate-fade-in space-y-5">
+      {/* Breadcrumb + actions */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <button
+          type="button"
+          onClick={() => navigate('/patients')}
+          className="inline-flex items-center gap-2 text-sm font-medium text-slate-500 transition hover:text-slate-800"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          Patient Directory
+        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setEncounterModal(true)}
+            className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700"
+          >
+            <FilePlus2 className="h-4 w-4" />
+            Log Encounter
+          </button>
+        </div>
+      </div>
+
+      {error ? <Alert tone="red">{error}</Alert> : null}
+
+      {/* Chart header */}
+      <Card className="overflow-hidden">
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 bg-gradient-to-r from-slate-50 to-white px-6 py-5">
+          <div className="flex items-center gap-4">
+            <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-600 text-lg font-semibold text-white shadow-sm">
+              {initials(patient)}
+            </span>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-lg font-semibold tracking-tight text-slate-900">
+                  {patientName(patient)}
+                </h1>
+                {patient.blood_group ? <Badge tone="red">{patient.blood_group}</Badge> : null}
+              </div>
+              <p className="mt-0.5 font-mono text-xs text-slate-500">{patient.mrn}</p>
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-6">
+            <div className="text-center">
+              <p className="text-lg font-semibold text-slate-800">{encounters.length}</p>
+              <p className="text-[11px] uppercase tracking-wide text-slate-400">Encounters</p>
+            </div>
+            <div className="text-center">
+              <p className="text-lg font-semibold text-amber-600">{openEncounters}</p>
+              <p className="text-[11px] uppercase tracking-wide text-slate-400">Open</p>
+            </div>
+            <div className="text-center">
+              <p className="text-lg font-semibold text-slate-800">{totalPrescriptions}</p>
+              <p className="text-[11px] uppercase tracking-wide text-slate-400">Rx</p>
+            </div>
+          </div>
+        </div>
+
+        {/* Allergies banner */}
+        <div className="px-6 py-4">
+          {allergyFlag ? (
+            <div className="flex items-start gap-3 rounded-lg border border-rose-200 bg-rose-50 px-4 py-3">
+              <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-rose-500" />
+              <div>
+                <p className="text-sm font-semibold text-rose-700">Allergy alert</p>
+                <p className="text-sm text-rose-600">{patient.allergies}</p>
+              </div>
+            </div>
+          ) : (
+            <div className="flex items-center gap-3 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3">
+              <ShieldCheck className="h-5 w-5 shrink-0 text-emerald-500" />
+              <p className="text-sm font-medium text-emerald-700">
+                No known allergies recorded
+              </p>
+            </div>
+          )}
+        </div>
+
+        {/* Demographics */}
+        <div className="grid grid-cols-2 gap-4 border-t border-slate-100 px-6 py-5 sm:grid-cols-3 lg:grid-cols-5">
+          <DemographicItem icon={CalendarDays} label="Date of birth" value={formatDate(patient.dob)} />
+          <DemographicItem
+            icon={User}
+            label="Age"
+            value={calculateAge(patient.dob) != null ? `${calculateAge(patient.dob)} years` : '—'}
+          />
+          <DemographicItem icon={User} label="Gender" value={patient.gender} />
+          <DemographicItem icon={Phone} label="Phone" value={patient.phone} />
+          <DemographicItem icon={Droplet} label="Blood group" value={patient.blood_group} />
+        </div>
+      </Card>
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        {/* Encounters */}
+        <div className="space-y-5 lg:col-span-2">
+          <Card>
+            <CardHeader
+              icon={ClipboardList}
+              title="Encounters"
+              subtitle={`${encounters.length} recorded visit${encounters.length === 1 ? '' : 's'}`}
+              action={
+                <button
+                  type="button"
+                  onClick={() => setEncounterModal(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  New
+                </button>
+              }
+            />
+            {encounters.length === 0 ? (
+              <EmptyState
+                icon={Stethoscope}
+                title="No encounters recorded"
+                description="Log the first clinical encounter for this patient."
+                action={
+                  <button
+                    type="button"
+                    onClick={() => setEncounterModal(true)}
+                    className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-brand-700"
+                  >
+                    <FilePlus2 className="h-4 w-4" />
+                    Log Encounter
+                  </button>
+                }
+              />
+            ) : (
+              <ul className="divide-y divide-slate-100">
+                {encounters.map((enc) => (
+                  <EncounterCard
+                    key={enc.id}
+                    encounter={enc}
+                    vitals={vitalsByEncounter[enc.id] ?? []}
+                    prescriptions={rxByEncounter[enc.id] ?? []}
+                    onAddVitals={() => setVitalsModalEncounter(enc)}
+                    onAddPrescription={() => setRxModalEncounter(enc)}
+                  />
+                ))}
+              </ul>
+            )}
+          </Card>
+        </div>
+
+        {/* Vitals history */}
+        <div className="space-y-5">
+          <Card>
+            <CardHeader
+              icon={Activity}
+              title="Latest vitals"
+              subtitle={latestVitals ? formatDateTime(latestVitals.recorded_at) : 'No data'}
+            />
+            <div className="px-5 py-4">
+              {latestVitals ? (
+                <div className="grid grid-cols-2 gap-2">
+                  <VitalStat
+                    label="Blood pressure"
+                    value={`${latestVitals.bp_systolic ?? '—'}/${latestVitals.bp_diastolic ?? '—'}`}
+                    unit="mmHg"
+                    tone={vitalsTone('bp', latestVitals.bp_systolic)}
+                  />
+                  <VitalStat
+                    label="Heart rate"
+                    value={latestVitals.heart_rate}
+                    unit="bpm"
+                    tone={vitalsTone('hr', latestVitals.heart_rate)}
+                  />
+                  <VitalStat label="Temperature" value={latestVitals.temp_c} unit="°C" />
+                  <VitalStat
+                    label="SpO₂"
+                    value={latestVitals.spo2}
+                    unit="%"
+                    tone={vitalsTone('spo2', latestVitals.spo2)}
+                  />
+                </div>
+              ) : (
+                <p className="py-6 text-center text-sm text-slate-400">
+                  No vitals recorded yet.
+                </p>
+              )}
+            </div>
+          </Card>
+
+          <Card>
+            <CardHeader
+              icon={Activity}
+              title="Vitals history"
+              subtitle={`${vitalsHistory.length} reading${vitalsHistory.length === 1 ? '' : 's'}`}
+            />
+            {vitalsHistory.length === 0 ? (
+              <p className="px-5 py-8 text-center text-sm text-slate-400">
+                Vitals recorded in encounters will appear here.
+              </p>
+            ) : (
+              <div className="max-h-[420px] overflow-y-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="sticky top-0 bg-slate-50 text-[10px] uppercase tracking-wide text-slate-400">
+                    <tr>
+                      <th className="px-3 py-2 font-semibold">Date</th>
+                      <th className="px-3 py-2 font-semibold">BP</th>
+                      <th className="px-3 py-2 font-semibold">HR</th>
+                      <th className="px-3 py-2 font-semibold">SpO₂</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-50">
+                    {vitalsHistory.map((record) => (
+                      <tr key={record.id} className="text-slate-600">
+                        <td className="whitespace-nowrap px-3 py-2">
+                          {formatDate(record.recorded_at)}
+                        </td>
+                        <td className="px-3 py-2">
+                          {record.bp_systolic ?? '—'}/{record.bp_diastolic ?? '—'}
+                        </td>
+                        <td className="px-3 py-2">{record.heart_rate ?? '—'}</td>
+                        <td className="px-3 py-2">{record.spo2 ?? '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </Card>
+        </div>
+      </div>
+
+      {/* Data-entry modals */}
+      <NewEncounterForm
+        open={encounterModal}
+        onClose={() => setEncounterModal(false)}
+        patientId={Number(patientId)}
+        onCreated={loadChart}
+      />
+      <VitalsForm
+        open={Boolean(vitalsModalEncounter)}
+        onClose={() => setVitalsModalEncounter(null)}
+        encounterId={vitalsModalEncounter?.id}
+        onCreated={loadChart}
+      />
+      <PrescriptionForm
+        open={Boolean(rxModalEncounter)}
+        onClose={() => setRxModalEncounter(null)}
+        encounterId={rxModalEncounter?.id}
+        onCreated={loadChart}
+      />
+    </div>
+  )
+}
+
+function EncounterCard({ encounter, vitals, prescriptions, onAddVitals, onAddPrescription }) {
+  const latest = vitals[0]
+  return (
+    <li className="px-5 py-4 transition hover:bg-slate-50/60">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <CalendarDays className="h-4 w-4 text-slate-400" />
+            <span className="text-sm font-semibold text-slate-800">
+              {formatDateTime(encounter.visit_date)}
+            </span>
+            <StatusBadge status={encounter.status} />
+          </div>
+          <p className="mt-1.5 text-sm text-slate-600">
+            <span className="font-medium text-slate-500">Complaint:</span>{' '}
+            {encounter.chief_complaint || '—'}
+          </p>
+          <p className="mt-0.5 text-sm text-slate-600">
+            <span className="font-medium text-slate-500">Diagnosis:</span>{' '}
+            {encounter.diagnosis || '—'}
+          </p>
+          {encounter.notes ? (
+            <p className="mt-1.5 rounded-md bg-slate-50 px-3 py-2 text-xs leading-relaxed text-slate-500">
+              {encounter.notes}
+            </p>
+          ) : null}
+        </div>
+        <div className="flex shrink-0 gap-2">
+          <button
+            type="button"
+            onClick={onAddVitals}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:border-brand-300 hover:text-brand-700"
+          >
+            <Activity className="h-3.5 w-3.5" />
+            Vitals
+          </button>
+          <button
+            type="button"
+            onClick={onAddPrescription}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:border-brand-300 hover:text-brand-700"
+          >
+            <Pill className="h-3.5 w-3.5" />
+            Rx
+          </button>
+        </div>
+      </div>
+
+      {/* Inline vitals summary */}
+      {latest ? (
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
+          <span className="inline-flex items-center gap-1">
+            <BadgeCheck className="h-3.5 w-3.5 text-brand-500" />
+            Latest vitals
+          </span>
+          <span>
+            BP <strong className="text-slate-700">{latest.bp_systolic ?? '—'}/{latest.bp_diastolic ?? '—'}</strong>
+          </span>
+          <span>
+            HR <strong className="text-slate-700">{latest.heart_rate ?? '—'}</strong>
+          </span>
+          <span>
+            Temp <strong className="text-slate-700">{latest.temp_c ?? '—'}°C</strong>
+          </span>
+          <span>
+            SpO₂ <strong className="text-slate-700">{latest.spo2 ?? '—'}%</strong>
+          </span>
+        </div>
+      ) : null}
+
+      {/* Prescriptions */}
+      <div className="mt-3">
+        <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+          <Pill className="h-3.5 w-3.5" />
+          Prescriptions ({prescriptions.length})
+        </p>
+        {prescriptions.length === 0 ? (
+          <p className="text-xs text-slate-400">No medications prescribed.</p>
+        ) : (
+          <ul className="flex flex-wrap gap-2">
+            {prescriptions.map((rx) => (
+              <li
+                key={rx.id}
+                className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+              >
+                <span className="font-medium text-slate-700">{rx.medication_name}</span>
+                {rx.dosage ? <span className="text-slate-500"> · {rx.dosage}</span> : null}
+                {rx.frequency ? (
+                  <span className="text-slate-400"> · {rx.frequency}</span>
+                ) : null}
+                {rx.duration_days ? (
+                  <span className="text-slate-400"> · {rx.duration_days}d</span>
+                ) : null}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </li>
+  )
+}
