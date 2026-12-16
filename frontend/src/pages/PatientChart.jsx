@@ -21,6 +21,8 @@ import { Alert, Badge, Card, CardHeader, EmptyState, FullPageLoader, StatusBadge
 import NewEncounterForm from '../components/NewEncounterForm'
 import VitalsForm from '../components/VitalsForm'
 import PrescriptionForm from '../components/PrescriptionForm'
+import { useAuth } from '../context/AuthContext'
+import { can } from '../lib/roles'
 import { calculateAge, formatDate, formatDateTime, hasAllergies, initials, patientName } from '../lib/format'
 
 function DemographicItem({ icon: Icon, label, value }) {
@@ -70,6 +72,10 @@ function vitalsTone(type, value) {
 export default function PatientChart() {
   const { patientId } = useParams()
   const navigate = useNavigate()
+  const { user } = useAuth()
+  const canManageEncounter = can(user?.role, 'manageEncounters')
+  const canViewVitals = can(user?.role, 'viewVitals')
+  const canViewPrescriptions = can(user?.role, 'viewPrescriptions')
 
   const [patient, setPatient] = useState(null)
   const [encounters, setEncounters] = useState([])
@@ -93,20 +99,24 @@ export default function PatientChart() {
       const encounterList = encountersRes.data
       setEncounters(encounterList)
 
-      const [vitalsLists, rxLists] = await Promise.all([
-        Promise.all(
-          encounterList.map((enc) =>
-            api.get('/vitals/', { params: { encounter_id: enc.id } }).then((r) => r.data),
-          ),
-        ),
-        Promise.all(
-          encounterList.map((enc) =>
-            api
-              .get('/prescriptions/', { params: { encounter_id: enc.id } })
-              .then((r) => r.data),
-          ),
-        ),
-      ])
+      // Only fetch records this role is permitted to see, so restricted roles
+      // (e.g. pharmacist/lab tech) don't hit a 403 while opening a chart.
+      const vitalsLists = canViewVitals
+        ? await Promise.all(
+            encounterList.map((enc) =>
+              api.get('/vitals/', { params: { encounter_id: enc.id } }).then((r) => r.data),
+            ),
+          )
+        : encounterList.map(() => [])
+      const rxLists = canViewPrescriptions
+        ? await Promise.all(
+            encounterList.map((enc) =>
+              api
+                .get('/prescriptions/', { params: { encounter_id: enc.id } })
+                .then((r) => r.data),
+            ),
+          )
+        : encounterList.map(() => [])
 
       const vitalsMap = {}
       const rxMap = {}
@@ -122,7 +132,7 @@ export default function PatientChart() {
     } finally {
       setLoading(false)
     }
-  }, [patientId])
+  }, [patientId, canViewVitals, canViewPrescriptions])
 
   useEffect(() => {
     setLoading(true)
@@ -175,16 +185,18 @@ export default function PatientChart() {
           <ArrowLeft className="h-4 w-4" />
           Patient Directory
         </button>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setEncounterModal(true)}
-            className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700"
-          >
-            <FilePlus2 className="h-4 w-4" />
-            Log Encounter
-          </button>
-        </div>
+        {canManageEncounter ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setEncounterModal(true)}
+              className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700"
+            >
+              <FilePlus2 className="h-4 w-4" />
+              Log Encounter
+            </button>
+          </div>
+        ) : null}
       </div>
 
       {error ? <Alert tone="red">{error}</Alert> : null}
@@ -265,14 +277,16 @@ export default function PatientChart() {
               title="Encounters"
               subtitle={`${encounters.length} recorded visit${encounters.length === 1 ? '' : 's'}`}
               action={
-                <button
-                  type="button"
-                  onClick={() => setEncounterModal(true)}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  New
-                </button>
+                canManageEncounter ? (
+                  <button
+                    type="button"
+                    onClick={() => setEncounterModal(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-600 transition hover:bg-slate-50"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    New
+                  </button>
+                ) : null
               }
             />
             {encounters.length === 0 ? (
@@ -281,14 +295,16 @@ export default function PatientChart() {
                 title="No encounters recorded"
                 description="Log the first clinical encounter for this patient."
                 action={
-                  <button
-                    type="button"
-                    onClick={() => setEncounterModal(true)}
-                    className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-brand-700"
-                  >
-                    <FilePlus2 className="h-4 w-4" />
-                    Log Encounter
-                  </button>
+                  canManageEncounter ? (
+                    <button
+                      type="button"
+                      onClick={() => setEncounterModal(true)}
+                      className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-brand-700"
+                    >
+                      <FilePlus2 className="h-4 w-4" />
+                      Log Encounter
+                    </button>
+                  ) : null
                 }
               />
             ) : (
@@ -299,6 +315,7 @@ export default function PatientChart() {
                     encounter={enc}
                     vitals={vitalsByEncounter[enc.id] ?? []}
                     prescriptions={rxByEncounter[enc.id] ?? []}
+                    canManage={canManageEncounter}
                     onAddVitals={() => setVitalsModalEncounter(enc)}
                     onAddPrescription={() => setRxModalEncounter(enc)}
                   />
@@ -412,7 +429,14 @@ export default function PatientChart() {
   )
 }
 
-function EncounterCard({ encounter, vitals, prescriptions, onAddVitals, onAddPrescription }) {
+function EncounterCard({
+  encounter,
+  vitals,
+  prescriptions,
+  canManage,
+  onAddVitals,
+  onAddPrescription,
+}) {
   const latest = vitals[0]
   return (
     <li className="px-5 py-4 transition hover:bg-slate-50/60">
@@ -439,24 +463,26 @@ function EncounterCard({ encounter, vitals, prescriptions, onAddVitals, onAddPre
             </p>
           ) : null}
         </div>
-        <div className="flex shrink-0 gap-2">
-          <button
-            type="button"
-            onClick={onAddVitals}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:border-brand-300 hover:text-brand-700"
-          >
-            <Activity className="h-3.5 w-3.5" />
-            Vitals
-          </button>
-          <button
-            type="button"
-            onClick={onAddPrescription}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:border-brand-300 hover:text-brand-700"
-          >
-            <Pill className="h-3.5 w-3.5" />
-            Rx
-          </button>
-        </div>
+        {canManage ? (
+          <div className="flex shrink-0 gap-2">
+            <button
+              type="button"
+              onClick={onAddVitals}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:border-brand-300 hover:text-brand-700"
+            >
+              <Activity className="h-3.5 w-3.5" />
+              Vitals
+            </button>
+            <button
+              type="button"
+              onClick={onAddPrescription}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:border-brand-300 hover:text-brand-700"
+            >
+              <Pill className="h-3.5 w-3.5" />
+              Rx
+            </button>
+          </div>
+        ) : null}
       </div>
 
       {/* Inline vitals summary */}

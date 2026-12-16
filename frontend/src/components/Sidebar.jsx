@@ -1,17 +1,7 @@
 import { NavLink } from 'react-router-dom'
-import {
-  Activity,
-  HeartPulse,
-  LayoutDashboard,
-  Stethoscope,
-  Users,
-  X,
-} from 'lucide-react'
-
-const NAV_ITEMS = [
-  { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, end: true },
-  { to: '/patients', label: 'Patients', icon: Users },
-]
+import { Activity, HeartPulse, Stethoscope, X } from 'lucide-react'
+import { useAuth } from '../context/AuthContext'
+import { NAV_GROUPS, navItemsFor } from '../lib/nav'
 
 function NavItem({ to, label, icon: Icon, end, onNavigate }) {
   return (
@@ -34,6 +24,9 @@ function NavItem({ to, label, icon: Icon, end, onNavigate }) {
 }
 
 export default function Sidebar({ onNavigate, onClose, showClose = false }) {
+  const { user } = useAuth()
+  const items = navItemsFor(user?.role)
+
   return (
     <div className="flex h-full w-64 flex-col bg-ink-950 text-white">
       {/* Brand */}
@@ -59,14 +52,22 @@ export default function Sidebar({ onNavigate, onClose, showClose = false }) {
         ) : null}
       </div>
 
-      {/* Primary navigation */}
-      <nav className="flex-1 space-y-1 px-3">
-        <p className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-          Clinical
-        </p>
-        {NAV_ITEMS.map((item) => (
-          <NavItem key={item.to} {...item} onNavigate={onNavigate} />
-        ))}
+      {/* Primary navigation — role filtered */}
+      <nav className="flex-1 space-y-4 overflow-y-auto px-3 pb-4">
+        {NAV_GROUPS.map((group) => {
+          const groupItems = items.filter((item) => item.group === group.key)
+          if (groupItems.length === 0) return null
+          return (
+            <div key={group.key} className="space-y-1">
+              <p className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                {group.label}
+              </p>
+              {groupItems.map((item) => (
+                <NavItem key={item.to} {...item} onNavigate={onNavigate} />
+              ))}
+            </div>
+          )
+        })}
       </nav>
 
       {/* Footer note */}
@@ -77,7 +78,7 @@ export default function Sidebar({ onNavigate, onClose, showClose = false }) {
         </div>
         <p className="mt-2 flex items-center gap-1.5 text-[10px] text-slate-500">
           <Stethoscope className="h-3 w-3" />
-          Phase 2 &middot; v1.0.0
+          Phase 3 &middot; v3.0.0
         </p>
       </div>
     </div>

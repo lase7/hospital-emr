@@ -4,16 +4,15 @@ import { Activity, HeartPulse, Lock, Mail, ShieldCheck } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { getErrorMessage } from '../api/client'
 import { Alert, Spinner, inputClass } from '../components/ui'
-
-const DEMO = { email: 'doctor@hospital.local', password: 'password123' }
+import { DEMO_ACCOUNTS, DEMO_PASSWORD } from '../lib/roles'
 
 export default function Login() {
   const { login, isAuthenticated, loading } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
 
-  const [email, setEmail] = useState(DEMO.email)
-  const [password, setPassword] = useState(DEMO.password)
+  const [email, setEmail] = useState(DEMO_ACCOUNTS[0].email)
+  const [password, setPassword] = useState(DEMO_PASSWORD)
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
@@ -165,20 +164,28 @@ export default function Login() {
 
           <div className="mt-6 rounded-lg border border-dashed border-slate-300 bg-white px-4 py-3">
             <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">
-              Demo credentials
+              Demo accounts &middot; password{' '}
+              <span className="font-mono normal-case text-slate-500">{DEMO_PASSWORD}</span>
             </p>
-            <p className="mt-1 font-mono text-xs text-slate-600">{DEMO.email}</p>
-            <p className="font-mono text-xs text-slate-600">{DEMO.password}</p>
-            <button
-              type="button"
-              onClick={() => {
-                setEmail(DEMO.email)
-                setPassword(DEMO.password)
-              }}
-              className="mt-2 text-xs font-medium text-brand-600 hover:text-brand-700"
-            >
-              Fill demo credentials
-            </button>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {DEMO_ACCOUNTS.map((account) => (
+                <button
+                  key={account.role}
+                  type="button"
+                  onClick={() => {
+                    setEmail(account.email)
+                    setPassword(DEMO_PASSWORD)
+                  }}
+                  className={`rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
+                    email === account.email
+                      ? 'border-brand-500 bg-brand-50 text-brand-700'
+                      : 'border-slate-200 text-slate-600 hover:border-slate-300 hover:bg-slate-50'
+                  }`}
+                >
+                  {account.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </div>

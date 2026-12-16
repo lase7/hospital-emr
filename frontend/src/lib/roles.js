@@ -1,0 +1,70 @@
+/** Role metadata, demo accounts and the permission matrix for Phase 3 RBAC. */
+
+export const ROLE_LABELS = {
+  super_admin: 'Super Admin',
+  admin: 'Administrator',
+  doctor: 'Physician',
+  nurse: 'Nurse',
+  pharmacist: 'Pharmacist',
+  lab_tech: 'Lab Technician',
+  storekeeper: 'Storekeeper',
+  patient: 'Patient',
+}
+
+export function roleLabel(role) {
+  if (!role) return 'User'
+  return ROLE_LABELS[role] ?? role
+}
+
+// Tone used for role badges (maps to the <Badge /> component tones).
+export const ROLE_TONES = {
+  super_admin: 'brand',
+  admin: 'blue',
+  doctor: 'brand',
+  nurse: 'green',
+  pharmacist: 'amber',
+  lab_tech: 'blue',
+  storekeeper: 'neutral',
+  patient: 'neutral',
+}
+
+/**
+ * Permission -> roles that hold it. Kept in one place so the sidebar, route
+ * guards and in-page action buttons all agree with the backend's guards.
+ */
+export const PERMISSIONS = {
+  viewPatients: ['super_admin', 'admin', 'doctor', 'nurse', 'lab_tech', 'pharmacist'],
+  managePatients: ['super_admin', 'admin', 'doctor'],
+  viewEncounters: ['super_admin', 'admin', 'doctor', 'nurse', 'lab_tech', 'pharmacist'],
+  manageEncounters: ['super_admin', 'admin', 'doctor', 'nurse'],
+  viewVitals: ['super_admin', 'admin', 'doctor', 'nurse'],
+  viewPrescriptions: ['super_admin', 'admin', 'doctor', 'nurse', 'lab_tech', 'pharmacist'],
+  viewLab: ['super_admin', 'admin', 'doctor', 'nurse', 'lab_tech'],
+  orderLab: ['super_admin', 'admin', 'doctor', 'nurse'],
+  enterLabResults: ['super_admin', 'admin', 'lab_tech'],
+  viewPharmacy: ['super_admin', 'admin', 'doctor', 'nurse', 'pharmacist'],
+  dispense: ['super_admin', 'admin', 'pharmacist'],
+  viewInventory: ['super_admin', 'admin', 'storekeeper', 'pharmacist', 'doctor', 'nurse'],
+  manageInventory: ['super_admin', 'admin', 'storekeeper'],
+  manageUsers: ['super_admin', 'admin'],
+}
+
+/** True when `role` holds `permission`. */
+export function can(role, permission) {
+  const allowed = PERMISSIONS[permission]
+  if (!allowed) return false
+  return allowed.includes(role)
+}
+
+/** Demo logins created by `python seed.py` (all share DEMO_PASSWORD). */
+export const DEMO_PASSWORD = 'password123'
+
+export const DEMO_ACCOUNTS = [
+  { role: 'doctor', label: 'Doctor', email: 'doctor@hospital.local' },
+  { role: 'super_admin', label: 'Super Admin', email: 'super_admin@hospital.local' },
+  { role: 'nurse', label: 'Nurse', email: 'nurse@hospital.local' },
+  { role: 'pharmacist', label: 'Pharmacist', email: 'pharmacist@hospital.local' },
+  { role: 'lab_tech', label: 'Lab Tech', email: 'lab@hospital.local' },
+  { role: 'storekeeper', label: 'Storekeeper', email: 'storekeeper@hospital.local' },
+  { role: 'patient', label: 'Patient', email: 'patient@hospital.local' },
+]

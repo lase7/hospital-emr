@@ -7,14 +7,15 @@ from sqlalchemy.orm import Query as ORMQuery
 from sqlalchemy.orm import Session
 
 import schemas
-from auth import get_current_user, require_roles
+from auth import CARE_TEAM_ROLES, CLINICAL_ROLES, MANAGE_ROLES, require_roles
 from database import get_db
 from models import Patient, User
 
 router = APIRouter(prefix="/patients", tags=["patients"])
 
-_ADMIN_DOCTOR = require_roles("admin", "doctor")
-_ANY_ROLE = require_roles("admin", "doctor", "nurse")
+_READ = require_roles(*CARE_TEAM_ROLES)
+_CREATE = require_roles(*CLINICAL_ROLES)
+_MANAGE = require_roles(*MANAGE_ROLES)
 
 
 def _apply_search(query: ORMQuery, term: str) -> ORMQuery:
@@ -36,7 +37,7 @@ def list_patients(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=500),
     db: Session = Depends(get_db),
-    _: User = Depends(_ANY_ROLE),
+    _: User = Depends(_READ),
 ):
     """List patients, optionally filtered by a search term."""
     query = db.query(Patient)
@@ -51,7 +52,7 @@ def list_patients(
 def search_patients(
     q: str = Query(..., min_length=1, description="Name or MRN to search for"),
     db: Session = Depends(get_db),
-    _: User = Depends(_ANY_ROLE),
+    _: User = Depends(_READ),
 ):
     """Search patients by name (first/last/full) or MRN.
 
@@ -68,7 +69,7 @@ def search_patients(
 def create_patient(
     payload: schemas.PatientCreate,
     db: Session = Depends(get_db),
-    _: User = Depends(_ANY_ROLE),
+    _: User = Depends(_CREATE),
 ):
     """Create a new patient."""
     if db.query(Patient).filter(Patient.mrn == payload.mrn).first():
@@ -88,7 +89,7 @@ def create_patient(
 def get_patient(
     patient_id: int,
     db: Session = Depends(get_db),
-    _: User = Depends(_ANY_ROLE),
+    _: User = Depends(_READ),
 ):
     """Fetch a single patient by id."""
     patient = db.get(Patient, patient_id)
@@ -102,7 +103,7 @@ def update_patient(
     patient_id: int,
     payload: schemas.PatientUpdate,
     db: Session = Depends(get_db),
-    _: User = Depends(_ADMIN_DOCTOR),
+    _: User = Depends(_MANAGE),
 ):
     """Partially update a patient."""
     patient = db.get(Patient, patient_id)
@@ -130,7 +131,7 @@ def update_patient(
 def delete_patient(
     patient_id: int,
     db: Session = Depends(get_db),
-    _: User = Depends(_ADMIN_DOCTOR),
+    _: User = Depends(_MANAGE),
 ):
     """Delete a patient (and their encounters/vitals/prescriptions)."""
     patient = db.get(Patient, patient_id)

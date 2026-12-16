@@ -2,9 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { ChevronDown, LogOut, Menu, Shield, UserRound } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
+import { roleLabel } from '../lib/roles'
 import Sidebar from './Sidebar'
-
-const ROLE_LABEL = { admin: 'Administrator', doctor: 'Physician', nurse: 'Nurse' }
 
 function UserMenu() {
   const { user, logout } = useAuth()
@@ -48,7 +47,7 @@ function UserMenu() {
             {user?.full_name ?? 'Signed in'}
           </span>
           <span className="block text-[11px] text-slate-400">
-            {ROLE_LABEL[user?.role] ?? user?.role}
+            {roleLabel(user?.role)}
           </span>
         </span>
         <ChevronDown className="h-4 w-4 text-slate-400" />
@@ -64,7 +63,7 @@ function UserMenu() {
             <p className="mt-0.5 truncate text-xs text-slate-500">{user?.email}</p>
             <p className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-medium text-brand-700">
               <Shield className="h-3 w-3" />
-              {ROLE_LABEL[user?.role] ?? user?.role}
+              {roleLabel(user?.role)}
             </p>
           </div>
           <button

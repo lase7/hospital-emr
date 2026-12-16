@@ -11,11 +11,15 @@ import {
 } from 'lucide-react'
 import api, { getErrorMessage } from '../api/client'
 import RegisterPatientModal from '../components/RegisterPatientModal'
-import { Alert, Badge, Card, EmptyState, Spinner } from '../components/ui'
+import { Badge, Alert, Card, EmptyState, Spinner } from '../components/ui'
+import { useAuth } from '../context/AuthContext'
+import { can } from '../lib/roles'
 import { calculateAge, hasAllergies, initials, patientName } from '../lib/format'
 
 export default function PatientDirectory() {
   const navigate = useNavigate()
+  const { user } = useAuth()
+  const canRegister = can(user?.role, 'managePatients')
   const [patients, setPatients] = useState([])
   const [query, setQuery] = useState('')
   const [loading, setLoading] = useState(true)
@@ -80,14 +84,16 @@ export default function PatientDirectory() {
             Search the registry by name or MRN, or register a new patient.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setModalOpen(true)}
-          className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700"
-        >
-          <UserPlus className="h-4 w-4" />
-          Register Patient
-        </button>
+        {canRegister ? (
+          <button
+            type="button"
+            onClick={() => setModalOpen(true)}
+            className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-brand-700"
+          >
+            <UserPlus className="h-4 w-4" />
+            Register Patient
+          </button>
+        ) : null}
       </div>
 
       {banner ? (
@@ -147,7 +153,7 @@ export default function PatientDirectory() {
                 : 'Register your first patient to get started.'
             }
             action={
-              !query ? (
+              !query && canRegister ? (
                 <button
                   type="button"
                   onClick={() => setModalOpen(true)}

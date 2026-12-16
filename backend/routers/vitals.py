@@ -5,14 +5,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 import schemas
-from auth import require_roles
+from auth import CLINICAL_ROLES, MANAGE_ROLES, require_roles
 from database import get_db
 from models import Encounter, User, Vitals
 
 router = APIRouter(prefix="/vitals", tags=["vitals"])
 
-_CLINICAL = require_roles("admin", "doctor", "nurse")
-_ADMIN_DOCTOR = require_roles("admin", "doctor")
+_CLINICAL = require_roles(*CLINICAL_ROLES)
+_MANAGE = require_roles(*MANAGE_ROLES)
 
 
 @router.get("/", response_model=List[schemas.VitalsOut])
@@ -90,7 +90,7 @@ def update_vitals(
 def delete_vitals(
     vitals_id: int,
     db: Session = Depends(get_db),
-    _: User = Depends(_ADMIN_DOCTOR),
+    _: User = Depends(_MANAGE),
 ):
     """Delete a vitals record."""
     vitals = db.get(Vitals, vitals_id)

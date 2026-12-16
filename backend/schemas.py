@@ -1,12 +1,24 @@
-"""Pydantic v2 schemas (request/response models) for the Hospital EMR."""
+"""Pydantic v2 schemas (request/response models) for the Hospital EMR (Phase 3)."""
 from datetime import date, datetime
-from typing import Literal, Optional
+from typing import List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
-Role = Literal["admin", "doctor", "nurse"]
+# ``admin`` is retained as a legacy alias of ``super_admin``.
+Role = Literal[
+    "super_admin",
+    "admin",
+    "doctor",
+    "nurse",
+    "pharmacist",
+    "lab_tech",
+    "storekeeper",
+    "patient",
+]
 EncounterStatus = Literal["open", "closed"]
 Gender = Literal["male", "female", "other"]
+LabStatus = Literal["pending", "completed"]
+PrescriptionStatus = Literal["pending", "dispensed"]
 
 
 # --------------------------------------------------------------------------- #
@@ -22,8 +34,17 @@ class UserCreate(UserBase):
     password: str = Field(..., min_length=6, description="Plaintext password (min 6 chars)")
 
 
+class UserUpdate(BaseModel):
+    full_name: Optional[str] = None
+    email: Optional[str] = None
+    role: Optional[Role] = None
+    password: Optional[str] = Field(None, min_length=6)
+    is_active: Optional[bool] = None
+
+
 class UserOut(UserBase):
     id: int
+    is_active: bool = True
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -134,6 +155,37 @@ class VitalsOut(VitalsBase):
 
 
 # --------------------------------------------------------------------------- #
+# Inventory
+# --------------------------------------------------------------------------- #
+class InventoryItemBase(BaseModel):
+    name: str
+    sku: str
+    category: Optional[str] = None
+    quantity_in_stock: int = Field(0, ge=0)
+    reorder_level: int = Field(0, ge=0)
+    unit_price: Optional[float] = Field(None, ge=0)
+
+
+class InventoryItemCreate(InventoryItemBase):
+    pass
+
+
+class InventoryItemUpdate(BaseModel):
+    name: Optional[str] = None
+    sku: Optional[str] = None
+    category: Optional[str] = None
+    quantity_in_stock: Optional[int] = Field(None, ge=0)
+    reorder_level: Optional[int] = Field(None, ge=0)
+    unit_price: Optional[float] = Field(None, ge=0)
+
+
+class InventoryItemOut(InventoryItemBase):
+    id: int
+    is_low_stock: bool = False
+    model_config = ConfigDict(from_attributes=True)
+
+
+# --------------------------------------------------------------------------- #
 # Prescription
 # --------------------------------------------------------------------------- #
 class PrescriptionBase(BaseModel):
@@ -142,6 +194,8 @@ class PrescriptionBase(BaseModel):
     dosage: Optional[str] = None
     frequency: Optional[str] = None
     duration_days: Optional[int] = Field(None, ge=0)
+    inventory_item_id: Optional[int] = None
+    quantity: int = Field(1, ge=1)
 
 
 class PrescriptionCreate(PrescriptionBase):
@@ -153,8 +207,71 @@ class PrescriptionUpdate(BaseModel):
     dosage: Optional[str] = None
     frequency: Optional[str] = None
     duration_days: Optional[int] = Field(None, ge=0)
+    inventory_item_id: Optional[int] = None
+    quantity: Optional[int] = Field(None, ge=1)
 
 
 class PrescriptionOut(PrescriptionBase):
     id: int
+    status: PrescriptionStatus = "pending"
+    dispensed_by: Optional[int] = None
+    dispensed_at: Optional[datetime] = None
+    patient_name: Optional[str] = None
+    patient_mrn: Optional[str] = None
     model_config = ConfigDict(from_attributes=True)
+
+
+class DispenseRequest(BaseModel):
+    quantity: Optional[int] = Field(None, ge=1)
+
+
+class DispenseResult(BaseModel):
+    prescription: PrescriptionOut
+    inventory_item: Optional[InventoryItemOut] = None
+    remaining_stock: Optional[int] = None
+
+
+# --------------------------------------------------------------------------- #
+# Lab orders
+# --------------------------------------------------------------------------- #
+class LabOrderBase(BaseModel):
+    encounter_id: int
+    test_name: str
+    reference_range: Optional[str] = None
+
+
+class LabOrderCreate(LabOrderBase):
+    # patient_id is optional and defaults to the encounter's patient.
+    patient_id: Optional[int] = None
+
+
+class LabOrderUpdate(BaseModel):
+    test_name: Optional[str] = None
+    reference_range: Optional[str] = None
+
+
+class LabResultInput(BaseModel):
+    result_value: str
+    reference_range: Optional[str] = None
+    is_abnormal: bool = False
+
+
+class LabOrderOut(BaseModel):
+    id: int
+    encounter_id: int
+    patient_id: int
+    test_name: str
+    status: LabStatus = "pending"
+    result_value: Optional[str] = None
+    reference_range: Optional[str] = None
+    is_abnormal: bool = False
+    completed_by: Optional[int] = None
+    completed_at: Optional[datetime] = None
+    created_at: datetime
+    patient_name: Optional[str] = None
+    patient_mrn: Optional[str] = None
+    model_config = ConfigDict(from_attributes=True)
+
+
+class RoleList(BaseModel):
+    roles: List[str]

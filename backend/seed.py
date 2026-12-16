@@ -1,67 +1,134 @@
-"""Seed the Hospital EMR database with demo users, patients, encounters, vitals.
+"""Seed the Hospital EMR database with demo users, patients, encounters, vitals,
+prescriptions, lab orders and inventory.
 
 Run from the ``backend/`` directory:
 
     python seed.py            # seed only if the DB looks empty
-    python seed.py --force    # wipe existing data first, then seed
+    python seed.py --force    # drop & recreate the schema, then seed
 
-Default logins created:
-    doctor@hospital.local / password123   (role: doctor)
-    admin@hospital.local  / password123   (role: admin)
-    nurse@hospital.local  / password123   (role: nurse)
+Default logins created (all with password ``password123``):
+    super_admin@hospital.local   (role: super_admin)
+    doctor@hospital.local        (role: doctor)
+    nurse@hospital.local         (role: nurse)
+    pharmacist@hospital.local    (role: pharmacist)
+    lab@hospital.local           (role: lab_tech)
+    storekeeper@hospital.local   (role: storekeeper)
+    patient@hospital.local       (role: patient)
 """
 import argparse
 from datetime import date, timedelta
 
 from auth import hash_password
 from database import Base, SessionLocal, engine
-from models import Encounter, Patient, Prescription, User, Vitals, utcnow
+from models import (
+    Encounter,
+    InventoryItem,
+    LabOrder,
+    Patient,
+    Prescription,
+    User,
+    Vitals,
+    utcnow,
+)
 
-DOCTOR_EMAIL = "doctor@hospital.local"
 DEFAULT_PASSWORD = "password123"
 
+DEMO_USERS = [
+    ("Dr. Evelyn Stone", "doctor@hospital.local", "doctor"),
+    ("Alan Reyes", "super_admin@hospital.local", "super_admin"),
+    ("Nina Patel", "nurse@hospital.local", "nurse"),
+    ("Priya Raman", "pharmacist@hospital.local", "pharmacist"),
+    ("Leo Fernandes", "lab@hospital.local", "lab_tech"),
+    ("Sam Okoro", "storekeeper@hospital.local", "storekeeper"),
+    ("Jordan Blake", "patient@hospital.local", "patient"),
+]
 
-def _wipe(db) -> None:
-    for model in (Vitals, Prescription, Encounter, Patient, User):
-        db.query(model).delete()
-    db.commit()
+INVENTORY_DATA = [
+    # (name, sku, category, quantity_in_stock, reorder_level, unit_price)
+    ("Amoxicillin 500mg Cap", "MED-AMOX-500", "Medication", 240, 50, 0.35),
+    ("Atorvastatin 20mg Tab", "MED-ATOR-020", "Medication", 60, 40, 0.20),
+    ("Aspirin 81mg Tab", "MED-ASPR-081", "Medication", 30, 40, 0.05),
+    ("Paracetamol 1g Tab", "MED-PARA-1G", "Medication", 500, 100, 0.08),
+    ("Sumatriptan 50mg Tab", "MED-SUMA-050", "Medication", 45, 20, 1.10),
+    ("Metformin 1000mg Tab", "MED-METF-1G", "Medication", 180, 60, 0.15),
+    ("Lisinopril 10mg Tab", "MED-LSIN-010", "Medication", 90, 50, 0.12),
+    ("Ibuprofen 400mg Tab", "MED-IBUP-400", "Medication", 75, 80, 0.09),
+    ("Saline 500ml IV", "SUP-SALN-500", "Supplies", 120, 40, 1.50),
+    ("Surgical Gloves (M)", "SUP-GLOV-M", "Supplies", 25, 50, 0.10),
+    ("Syringe 5ml", "SUP-SYRJ-5", "Supplies", 300, 100, 0.07),
+    ("Face Mask N95", "SUP-MASK-N95", "Supplies", 15, 100, 0.60),
+]
+
+
+def _reset_schema() -> None:
+    """Drop and recreate every table so the schema matches the models."""
+    Base.metadata.drop_all(bind=engine)
+    Base.metadata.create_all(bind=engine)
 
 
 def seed(force: bool = False) -> None:
-    Base.metadata.create_all(bind=engine)
+    if force:
+        # Rebuild the schema first so new Phase 3 tables/columns exist before
+        # any ORM query runs against the (possibly stale) database file.
+        _reset_schema()
+
     db = SessionLocal()
     try:
         already_seeded = db.query(User).count() > 0 or db.query(Patient).count() > 0
         if already_seeded and not force:
             print("Database already contains data. Re-run with --force to reseed.")
             return
-        if force:
-            _wipe(db)
 
         # ------------------------------------------------------------------ #
-        # Users
+        # Users (one demo login per role)
         # ------------------------------------------------------------------ #
-        doctor = User(
-            full_name="Dr. Evelyn Stone",
-            email=DOCTOR_EMAIL,
-            hashed_password=hash_password(DEFAULT_PASSWORD),
-            role="doctor",
-        )
-        admin = User(
-            full_name="Alan Reyes",
-            email="admin@hospital.local",
-            hashed_password=hash_password(DEFAULT_PASSWORD),
-            role="admin",
-        )
-        nurse = User(
-            full_name="Nina Patel",
-            email="nurse@hospital.local",
-            hashed_password=hash_password(DEFAULT_PASSWORD),
-            role="nurse",
-        )
-        db.add_all([doctor, admin, nurse])
+        users = {}
+        for full_name, email, role in DEMO_USERS:
+            user = User(
+                full_name=full_name,
+                email=email,
+                hashed_password=hash_password(DEFAULT_PASSWORD),
+                role=role,
+            )
+            db.add(user)
+            users[role] = user
         db.commit()
-        db.refresh(doctor)
+        for user in users.values():
+            db.refresh(user)
+
+        doctor = users["doctor"]
+        lab_tech = users["lab_tech"]
+
+        # ------------------------------------------------------------------ #
+        # Inventory
+        # ------------------------------------------------------------------ #
+        inventory = {}
+        for name, sku, category, qty, reorder, price in INVENTORY_DATA:
+            item = InventoryItem(
+                name=name,
+                sku=sku,
+                category=category,
+                quantity_in_stock=qty,
+                reorder_level=reorder,
+                unit_price=price,
+            )
+            db.add(item)
+            inventory[name] = item
+        db.commit()
+        for item in inventory.values():
+            db.refresh(item)
+
+        # Medication name used in prescriptions -> inventory SKU.
+        med_to_item = {
+            "Amoxicillin": inventory["Amoxicillin 500mg Cap"],
+            "Atorvastatin": inventory["Atorvastatin 20mg Tab"],
+            "Aspirin": inventory["Aspirin 81mg Tab"],
+            "Paracetamol": inventory["Paracetamol 1g Tab"],
+            "Sumatriptan": inventory["Sumatriptan 50mg Tab"],
+            "Metformin": inventory["Metformin 1000mg Tab"],
+            "Lisinopril": inventory["Lisinopril 10mg Tab"],
+            "Ibuprofen": inventory["Ibuprofen 400mg Tab"],
+        }
 
         # ------------------------------------------------------------------ #
         # Patients
@@ -125,12 +192,12 @@ def seed(force: bool = False) -> None:
             db.refresh(patient)
 
         # ------------------------------------------------------------------ #
-        # Encounters + vitals + prescriptions
+        # Encounters + vitals + prescriptions + lab orders
         # ------------------------------------------------------------------ #
         now = utcnow()
 
         encounters_spec = [
-            # (patient, days_ago, chief_complaint, diagnosis, status, vitals, rxs)
+            # (patient, days_ago, complaint, diagnosis, status, vitals, rxs, labs)
             (
                 patients[0],
                 0,
@@ -139,8 +206,13 @@ def seed(force: bool = False) -> None:
                 "open",
                 dict(bp_systolic=148, bp_diastolic=92, heart_rate=88, temp_c=36.8, spo2=97),
                 [
-                    ("Atorvastatin", "20 mg", "once daily", 30),
-                    ("Aspirin", "81 mg", "once daily", 30),
+                    ("Atorvastatin", "20 mg", "once daily", 30, 30),
+                    ("Aspirin", "81 mg", "once daily", 30, 30),
+                ],
+                [
+                    ("Lipid Panel", "completed", "LDL 4.1 mmol/L", "< 3.4 mmol/L", True),
+                    ("Troponin I", "completed", "0.01 ng/mL", "< 0.04 ng/mL", False),
+                    ("ECG", "pending", None, "Normal sinus rhythm", False),
                 ],
             ),
             (
@@ -151,8 +223,12 @@ def seed(force: bool = False) -> None:
                 "closed",
                 dict(bp_systolic=118, bp_diastolic=76, heart_rate=96, temp_c=38.6, spo2=94),
                 [
-                    ("Amoxicillin", "500 mg", "three times daily", 7),
-                    ("Paracetamol", "1 g", "as needed", 5),
+                    ("Amoxicillin", "500 mg", "three times daily", 7, 21),
+                    ("Paracetamol", "1 g", "as needed", 5, 10),
+                ],
+                [
+                    ("CRP", "completed", "128 mg/L", "< 5 mg/L", True),
+                    ("Chest X-Ray", "completed", "Right lower lobe infiltrate", "Clear lungs", True),
                 ],
             ),
             (
@@ -162,7 +238,8 @@ def seed(force: bool = False) -> None:
                 "Migraine without aura",
                 "open",
                 dict(bp_systolic=124, bp_diastolic=80, heart_rate=72, temp_c=36.6, spo2=99),
-                [("Sumatriptan", "50 mg", "as needed", 10)],
+                [("Sumatriptan", "50 mg", "as needed", 10, 6)],
+                [("CBC", "pending", None, "4.5-11.0 x10^9/L", False)],
             ),
             (
                 patients[3],
@@ -172,8 +249,12 @@ def seed(force: bool = False) -> None:
                 "closed",
                 dict(bp_systolic=138, bp_diastolic=84, heart_rate=78, temp_c=36.7, spo2=98),
                 [
-                    ("Metformin", "1000 mg", "twice daily", 90),
-                    ("Lisinopril", "10 mg", "once daily", 90),
+                    ("Metformin", "1000 mg", "twice daily", 90, 180),
+                    ("Lisinopril", "10 mg", "once daily", 90, 90),
+                ],
+                [
+                    ("HbA1c", "completed", "8.2 %", "< 7.0 %", True),
+                    ("Fasting Glucose", "completed", "9.1 mmol/L", "3.9-5.5 mmol/L", True),
                 ],
             ),
             (
@@ -183,11 +264,25 @@ def seed(force: bool = False) -> None:
                 "Acute viral pharyngitis",
                 "open",
                 dict(bp_systolic=112, bp_diastolic=70, heart_rate=84, temp_c=37.9, spo2=98),
-                [("Ibuprofen", "400 mg", "three times daily", 3)],
+                [("Ibuprofen", "400 mg", "three times daily", 3, 9)],
+                [
+                    ("Rapid Strep Test", "completed", "Negative", "Negative", False),
+                    ("Throat Swab Culture", "pending", None, "No growth", False),
+                ],
             ),
         ]
 
-        for patient, days_ago, complaint, diagnosis, enc_status, vitals_data, rxs in encounters_spec:
+        lab_order_count = 0
+        for (
+            patient,
+            days_ago,
+            complaint,
+            diagnosis,
+            enc_status,
+            vitals_data,
+            rxs,
+            labs,
+        ) in encounters_spec:
             visit_date = now - timedelta(days=days_ago)
             encounter = Encounter(
                 patient_id=patient.id,
@@ -209,7 +304,9 @@ def seed(force: bool = False) -> None:
                     **vitals_data,
                 )
             )
-            for med, dosage, frequency, days in rxs:
+
+            for med, dosage, frequency, days, qty in rxs:
+                item = med_to_item.get(med)
                 db.add(
                     Prescription(
                         encounter_id=encounter.id,
@@ -217,15 +314,39 @@ def seed(force: bool = False) -> None:
                         dosage=dosage,
                         frequency=frequency,
                         duration_days=days,
+                        quantity=qty,
+                        inventory_item_id=item.id if item else None,
                     )
                 )
+
+            for test_name, lab_status, result_value, reference_range, abnormal in labs:
+                completed = lab_status == "completed"
+                db.add(
+                    LabOrder(
+                        encounter_id=encounter.id,
+                        patient_id=patient.id,
+                        test_name=test_name,
+                        status=lab_status,
+                        result_value=result_value,
+                        reference_range=reference_range,
+                        is_abnormal=abnormal,
+                        completed_by=lab_tech.id if completed else None,
+                        completed_at=visit_date + timedelta(hours=3) if completed else None,
+                        created_at=visit_date + timedelta(minutes=20),
+                    )
+                )
+                lab_order_count += 1
+
             db.commit()
 
         print("Seed complete.")
-        print(f"  Users:        3  (doctor: {DOCTOR_EMAIL} / {DEFAULT_PASSWORD})")
+        print(f"  Users:        {len(DEMO_USERS)} (one per role, all password {DEFAULT_PASSWORD!r})")
+        for full_name, email, role in DEMO_USERS:
+            print(f"    {role:<12} {email:<30} {full_name}")
         print(f"  Patients:     {len(patients)}")
         print(f"  Encounters:   {len(encounters_spec)}")
-        print("  Vitals & prescriptions attached to each encounter.")
+        print(f"  Inventory:    {len(INVENTORY_DATA)} items ({sum(1 for i in inventory.values() if i.is_low_stock)} low stock)")
+        print(f"  Lab orders:   {lab_order_count}")
     finally:
         db.close()
 
@@ -235,7 +356,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--force",
         action="store_true",
-        help="Delete existing data before seeding.",
+        help="Drop & recreate tables, then seed fresh data.",
     )
     args = parser.parse_args()
     seed(force=args.force)

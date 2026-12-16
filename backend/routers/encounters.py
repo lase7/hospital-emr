@@ -5,14 +5,15 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
 import schemas
-from auth import get_current_user, require_roles
+from auth import CARE_TEAM_ROLES, CLINICAL_ROLES, MANAGE_ROLES, require_roles
 from database import get_db
 from models import Encounter, Patient, User
 
 router = APIRouter(prefix="/encounters", tags=["encounters"])
 
-_CLINICAL = require_roles("admin", "doctor", "nurse")
-_ADMIN_DOCTOR = require_roles("admin", "doctor")
+_READ = require_roles(*CARE_TEAM_ROLES)
+_CLINICAL = require_roles(*CLINICAL_ROLES)
+_MANAGE = require_roles(*MANAGE_ROLES)
 
 
 @router.get("/", response_model=List[schemas.EncounterOut])
@@ -22,7 +23,7 @@ def list_encounters(
     skip: int = Query(0, ge=0),
     limit: int = Query(100, ge=1, le=500),
     db: Session = Depends(get_db),
-    _: User = Depends(_CLINICAL),
+    _: User = Depends(_READ),
 ):
     """List encounters, optionally filtered by patient and/or status."""
     query = db.query(Encounter)
@@ -39,7 +40,7 @@ def list_encounters(
 def create_encounter(
     payload: schemas.EncounterCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(_ADMIN_DOCTOR),
+    current_user: User = Depends(_CLINICAL),
 ):
     """Open a new encounter for a patient."""
     if db.get(Patient, payload.patient_id) is None:
@@ -70,7 +71,7 @@ def create_encounter(
 def get_encounter(
     encounter_id: int,
     db: Session = Depends(get_db),
-    _: User = Depends(_CLINICAL),
+    _: User = Depends(_READ),
 ):
     """Fetch a single encounter."""
     encounter = db.get(Encounter, encounter_id)
@@ -103,9 +104,9 @@ def update_encounter(
 def delete_encounter(
     encounter_id: int,
     db: Session = Depends(get_db),
-    _: User = Depends(_ADMIN_DOCTOR),
+    _: User = Depends(_MANAGE),
 ):
-    """Delete an encounter and its dependent vitals/prescriptions."""
+    """Delete an encounter and its dependent vitals/prescriptions/labs."""
     encounter = db.get(Encounter, encounter_id)
     if encounter is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Encounter not found")

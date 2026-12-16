@@ -24,6 +24,29 @@ oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/login")
 
 
 # --------------------------------------------------------------------------- #
+# Role groups (shared by the router guards)
+# --------------------------------------------------------------------------- #
+SUPER_ADMIN_ROLES = ("super_admin", "admin")
+CLINICAL_ROLES = ("super_admin", "admin", "doctor", "nurse")
+MANAGE_ROLES = ("super_admin", "admin", "doctor")
+# Everyone who legitimately needs to see a patient's chart.
+CARE_TEAM_ROLES = ("super_admin", "admin", "doctor", "nurse", "lab_tech", "pharmacist")
+ALL_ROLES = (
+    "super_admin",
+    "admin",
+    "doctor",
+    "nurse",
+    "pharmacist",
+    "lab_tech",
+    "storekeeper",
+    "patient",
+)
+PHARMACY_ROLES = ("super_admin", "admin", "pharmacist")
+LAB_TECH_ROLES = ("super_admin", "admin", "lab_tech")
+STORE_ROLES = ("super_admin", "admin", "storekeeper")
+
+
+# --------------------------------------------------------------------------- #
 # Password hashing (bcrypt)
 # --------------------------------------------------------------------------- #
 def hash_password(password: str) -> str:
@@ -87,6 +110,11 @@ def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User no longer exists",
             headers={"WWW-Authenticate": "Bearer"},
+        )
+    if not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="User account is disabled",
         )
     return user
 

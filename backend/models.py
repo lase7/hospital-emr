@@ -1,7 +1,8 @@
-"""SQLAlchemy ORM models for the Hospital EMR."""
+"""SQLAlchemy ORM models for the Hospital EMR (Phase 3)."""
 from datetime import datetime, timezone
 
 from sqlalchemy import (
+    Boolean,
     Column,
     Date,
     DateTime,
@@ -28,8 +29,10 @@ class User(Base):
     full_name = Column(String, nullable=False)
     email = Column(String, unique=True, index=True, nullable=False)
     hashed_password = Column(String, nullable=False)
-    # role in {"admin", "doctor", "nurse"}
+    # role in {"super_admin", "admin", "doctor", "nurse", "pharmacist",
+    #          "lab_tech", "storekeeper", "patient"}
     role = Column(String, nullable=False, default="doctor")
+    is_active = Column(Boolean, nullable=False, default=True)
 
     encounters = relationship("Encounter", back_populates="doctor")
 
@@ -85,6 +88,11 @@ class Encounter(Base):
         back_populates="encounter",
         cascade="all, delete-orphan",
     )
+    lab_orders = relationship(
+        "LabOrder",
+        back_populates="encounter",
+        cascade="all, delete-orphan",
+    )
 
     def __repr__(self) -> str:  # pragma: no cover - debug helper
         return f"<Encounter id={self.id} patient_id={self.patient_id} status={self.status!r}>"
@@ -108,6 +116,28 @@ class Vitals(Base):
         return f"<Vitals id={self.id} encounter_id={self.encounter_id}>"
 
 
+class InventoryItem(Base):
+    """Pharmacy / store stock keeping unit."""
+
+    __tablename__ = "inventory_items"
+
+    id = Column(Integer, primary_key=True, index=True)
+    name = Column(String, nullable=False, index=True)
+    sku = Column(String, unique=True, index=True, nullable=False)
+    category = Column(String, nullable=True)
+    quantity_in_stock = Column(Integer, nullable=False, default=0)
+    reorder_level = Column(Integer, nullable=False, default=0)
+    unit_price = Column(Float, nullable=True)
+
+    @property
+    def is_low_stock(self) -> bool:
+        """True when stock has reached or fallen below the reorder level."""
+        return (self.quantity_in_stock or 0) <= (self.reorder_level or 0)
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return f"<InventoryItem id={self.id} sku={self.sku!r} qty={self.quantity_in_stock}>"
+
+
 class Prescription(Base):
     __tablename__ = "prescriptions"
 
@@ -117,8 +147,65 @@ class Prescription(Base):
     dosage = Column(String, nullable=True)
     frequency = Column(String, nullable=True)
     duration_days = Column(Integer, nullable=True)
+    inventory_item_id = Column(
+        Integer, ForeignKey("inventory_items.id"), nullable=True, index=True
+    )
+    quantity = Column(Integer, nullable=False, default=1)
+    # status in {"pending", "dispensed"}
+    status = Column(String, nullable=False, default="pending")
+    dispensed_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    dispensed_at = Column(DateTime, nullable=True)
 
     encounter = relationship("Encounter", back_populates="prescriptions")
+    inventory_item = relationship("InventoryItem")
+
+    @property
+    def patient_name(self):
+        if self.encounter is None or self.encounter.patient is None:
+            return None
+        patient = self.encounter.patient
+        return f"{patient.first_name} {patient.last_name}"
+
+    @property
+    def patient_mrn(self):
+        if self.encounter is None or self.encounter.patient is None:
+            return None
+        return self.encounter.patient.mrn
 
     def __repr__(self) -> str:  # pragma: no cover - debug helper
-        return f"<Prescription id={self.id} medication={self.medication_name!r}>"
+        return f"<Prescription id={self.id} medication={self.medication_name!r} status={self.status!r}>"
+
+
+class LabOrder(Base):
+    """A laboratory investigation ordered during an encounter."""
+
+    __tablename__ = "lab_orders"
+
+    id = Column(Integer, primary_key=True, index=True)
+    encounter_id = Column(Integer, ForeignKey("encounters.id"), nullable=False, index=True)
+    patient_id = Column(Integer, ForeignKey("patients.id"), nullable=False, index=True)
+    test_name = Column(String, nullable=False)
+    # status in {"pending", "completed"}
+    status = Column(String, nullable=False, default="pending")
+    result_value = Column(String, nullable=True)
+    reference_range = Column(String, nullable=True)
+    is_abnormal = Column(Boolean, nullable=False, default=False)
+    completed_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    completed_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    encounter = relationship("Encounter", back_populates="lab_orders")
+    patient = relationship("Patient")
+
+    @property
+    def patient_name(self):
+        if self.patient is None:
+            return None
+        return f"{self.patient.first_name} {self.patient.last_name}"
+
+    @property
+    def patient_mrn(self):
+        return self.patient.mrn if self.patient is not None else None
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return f"<LabOrder id={self.id} test={self.test_name!r} status={self.status!r}>"

@@ -21,6 +21,27 @@ from main import app  # noqa: E402
 
 DOCTOR_EMAIL = "doctor@hospital.local"
 DOCTOR_PASSWORD = "password123"
+DEFAULT_PASSWORD = DOCTOR_PASSWORD
+
+ALL_DEMO_ROLES = [
+    "super_admin",
+    "doctor",
+    "nurse",
+    "pharmacist",
+    "lab_tech",
+    "storekeeper",
+    "patient",
+]
+
+_ROLE_EMAIL = {
+    "super_admin": "super_admin@test.local",
+    "doctor": "doctor@test.local",
+    "nurse": "nurse@test.local",
+    "pharmacist": "pharmacist@test.local",
+    "lab_tech": "lab_tech@test.local",
+    "storekeeper": "storekeeper@test.local",
+    "patient": "patient@test.local",
+}
 
 
 @pytest.fixture()
@@ -55,6 +76,84 @@ def client(db_session):
     app.dependency_overrides.clear()
 
 
+# --------------------------------------------------------------------------- #
+# Role helpers
+# --------------------------------------------------------------------------- #
+def create_user(db_session, role, email=None, full_name=None, password=DEFAULT_PASSWORD):
+    """Create a user with the given role and return the ORM object."""
+    email = email or _ROLE_EMAIL.get(role, f"{role}@test.local")
+    user = models.User(
+        full_name=full_name or role.replace("_", " ").title(),
+        email=email,
+        hashed_password=hash_password(password),
+        role=role,
+    )
+    db_session.add(user)
+    db_session.commit()
+    db_session.refresh(user)
+    return user
+
+
+def login_headers(client, email, password=DEFAULT_PASSWORD):
+    """Log in and return an ``Authorization`` header dict."""
+    response = client.post(
+        "/auth/login", data={"username": email, "password": password}
+    )
+    assert response.status_code == 200, response.text
+    token = response.json()["access_token"]
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture()
+def header_for(client, db_session):
+    """Factory fixture: ``header_for("pharmacist")`` -> auth headers."""
+
+    def _factory(role):
+        user = create_user(db_session, role)
+        return login_headers(client, user.email)
+
+    return _factory
+
+
+@pytest.fixture()
+def super_admin_headers(client, db_session):
+    user = create_user(db_session, "super_admin")
+    return login_headers(client, user.email)
+
+
+@pytest.fixture()
+def nurse_headers(client, db_session):
+    user = create_user(db_session, "nurse")
+    return login_headers(client, user.email)
+
+
+@pytest.fixture()
+def lab_tech_headers(client, db_session):
+    user = create_user(db_session, "lab_tech")
+    return login_headers(client, user.email)
+
+
+@pytest.fixture()
+def pharmacist_headers(client, db_session):
+    user = create_user(db_session, "pharmacist")
+    return login_headers(client, user.email)
+
+
+@pytest.fixture()
+def storekeeper_headers(client, db_session):
+    user = create_user(db_session, "storekeeper")
+    return login_headers(client, user.email)
+
+
+@pytest.fixture()
+def patient_headers(client, db_session):
+    user = create_user(db_session, "patient")
+    return login_headers(client, user.email)
+
+
+# --------------------------------------------------------------------------- #
+# Clinical fixtures (used across the Phase 1/2 test suite)
+# --------------------------------------------------------------------------- #
 @pytest.fixture()
 def doctor_user(db_session):
     user = models.User(
