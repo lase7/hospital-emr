@@ -5,6 +5,7 @@ Living at the ``backend/`` root means pytest adds this directory to
 """
 import os
 import sys
+from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
@@ -210,3 +211,110 @@ def encounter(client, auth_headers, patient):
     response = client.post("/encounters/", json=payload, headers=auth_headers)
     assert response.status_code == 201, response.text
     return response.json()
+
+
+# --------------------------------------------------------------------------- #
+# Patient portal fixtures (identity link + cross-patient isolation)
+# --------------------------------------------------------------------------- #
+def _make_linked_patient(db_session, email, mrn, first, last):
+    """Create a role=patient user linked to its own Patient chart."""
+    user = create_user(db_session, "patient", email=email)
+    patient = models.Patient(
+        mrn=mrn,
+        first_name=first,
+        last_name=last,
+        dob=date(1990, 1, 1),
+        gender="female",
+        phone="+1-555-0100",
+        blood_group="O+",
+        allergies="None known",
+        user_id=user.id,
+    )
+    db_session.add(patient)
+    db_session.commit()
+    db_session.refresh(patient)
+    return user, patient
+
+
+def _seed_patient_chart(db_session, patient, doctor):
+    """Attach an encounter (vitals + Rx + completed & pending labs) to a patient."""
+    encounter = models.Encounter(
+        patient_id=patient.id,
+        doctor_id=doctor.id,
+        chief_complaint="Check-up",
+        diagnosis="Healthy",
+        notes="STAFF-ONLY NOTE",
+        status="open",
+    )
+    db_session.add(encounter)
+    db_session.commit()
+    db_session.refresh(encounter)
+
+    db_session.add(
+        models.Vitals(
+            encounter_id=encounter.id,
+            bp_systolic=120,
+            bp_diastolic=80,
+            heart_rate=72,
+            temp_c=36.6,
+            spo2=98,
+        )
+    )
+    db_session.add(
+        models.Prescription(
+            encounter_id=encounter.id,
+            medication_name="Amoxicillin",
+            dosage="500 mg",
+            frequency="three times daily",
+            duration_days=7,
+            quantity=21,
+        )
+    )
+    db_session.add(
+        models.LabOrder(
+            encounter_id=encounter.id,
+            patient_id=patient.id,
+            test_name="CBC",
+            status="completed",
+            result_value="5.2 x10^9/L",
+            reference_range="4.5-11.0 x10^9/L",
+            is_abnormal=False,
+        )
+    )
+    # A pending order that must NOT surface in the portal.
+    db_session.add(
+        models.LabOrder(
+            encounter_id=encounter.id,
+            patient_id=patient.id,
+            test_name="ECG",
+            status="pending",
+        )
+    )
+    db_session.commit()
+    return encounter
+
+
+@pytest.fixture()
+def portal_setup(db_session, client):
+    """Two linked patients, each with their own chart, plus auth headers."""
+    doctor = create_user(db_session, "doctor", email="portal.doctor@test.local")
+
+    user_a, patient_a = _make_linked_patient(
+        db_session, "portal.alice@test.local", "MRN-PORTAL-A", "Alice", "Adams"
+    )
+    user_b, patient_b = _make_linked_patient(
+        db_session, "portal.bob@test.local", "MRN-PORTAL-B", "Bob", "Brown"
+    )
+
+    encounter_a = _seed_patient_chart(db_session, patient_a, doctor)
+    encounter_b = _seed_patient_chart(db_session, patient_b, doctor)
+
+    return {
+        "doctor": doctor,
+        "patient_a": patient_a,
+        "patient_b": patient_b,
+        "encounter_a": encounter_a,
+        "encounter_b": encounter_b,
+        "headers_a": login_headers(client, user_a.email),
+        "headers_b": login_headers(client, user_b.email),
+    }

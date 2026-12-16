@@ -131,3 +131,18 @@ def require_roles(*roles: str):
         return current_user
 
     return _checker
+
+
+def require_patient(current_user: User = Depends(get_current_user)) -> User:
+    """Dependency: only allow users whose role is exactly ``patient``.
+
+    Used by the ``/portal/**`` routes; per-record ownership (i.e. that the
+    resource really belongs to the caller's linked Patient) is enforced
+    separately by the portal router.
+    """
+    if current_user.role != "patient":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Patient portal access only",
+        )
+    return current_user

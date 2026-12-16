@@ -47,6 +47,17 @@ export const PERMISSIONS = {
   viewInventory: ['super_admin', 'admin', 'storekeeper', 'pharmacist', 'doctor', 'nurse'],
   manageInventory: ['super_admin', 'admin', 'storekeeper'],
   manageUsers: ['super_admin', 'admin'],
+  // Patient portal (self-service). Only the `patient` role holds these.
+  viewPatientPortal: ['patient'],
+  viewStaffDashboard: [
+    'super_admin',
+    'admin',
+    'doctor',
+    'nurse',
+    'pharmacist',
+    'lab_tech',
+    'storekeeper',
+  ],
 }
 
 /** True when `role` holds `permission`. */

@@ -273,5 +273,75 @@ class LabOrderOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
+# --------------------------------------------------------------------------- #
+# Patient portal (self-service, reduced views)
+#
+# These omit staff-only fields (e.g. Encounter.notes, internal ids) so a
+# logged-in patient only ever sees their own, non-sensitive record data.
+# --------------------------------------------------------------------------- #
+class PortalProfileOut(BaseModel):
+    id: int
+    mrn: str
+    first_name: str
+    last_name: str
+    dob: date
+    gender: Gender
+    phone: Optional[str] = None
+    blood_group: Optional[str] = None
+    allergies: Optional[str] = None
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PortalEncounterOut(BaseModel):
+    id: int
+    doctor_id: int
+    visit_date: datetime
+    chief_complaint: Optional[str] = None
+    diagnosis: Optional[str] = None
+    status: EncounterStatus = "open"
+    # NOTE: Encounter.notes and patient_id are intentionally excluded.
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PortalVitalsOut(BaseModel):
+    id: int
+    encounter_id: int
+    bp_systolic: Optional[int] = None
+    bp_diastolic: Optional[int] = None
+    heart_rate: Optional[int] = None
+    temp_c: Optional[float] = None
+    spo2: Optional[int] = None
+    recorded_at: datetime
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PortalLabResultOut(BaseModel):
+    id: int
+    encounter_id: int
+    test_name: str
+    status: LabStatus = "pending"
+    result_value: Optional[str] = None
+    reference_range: Optional[str] = None
+    is_abnormal: bool = False
+    completed_at: Optional[datetime] = None
+    created_at: datetime
+    # NOTE: patient_id and completed_by are intentionally excluded.
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PortalPrescriptionOut(BaseModel):
+    id: int
+    encounter_id: int
+    medication_name: str
+    dosage: Optional[str] = None
+    frequency: Optional[str] = None
+    duration_days: Optional[int] = None
+    quantity: int = 1
+    status: PrescriptionStatus = "pending"
+    dispensed_at: Optional[datetime] = None
+    # NOTE: inventory_item_id, dispensed_by and inventory links are excluded.
+    model_config = ConfigDict(from_attributes=True)
+
+
 class RoleList(BaseModel):
     roles: List[str]

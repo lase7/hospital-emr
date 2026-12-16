@@ -52,7 +52,13 @@ class Patient(Base):
     phone = Column(String, nullable=True)
     blood_group = Column(String, nullable=True)
     allergies = Column(String, nullable=True)
+    # Optional 1:1 link to the login (role=patient) that owns this record.
+    # Nullable because most patients are registered by staff without an account.
+    user_id = Column(
+        Integer, ForeignKey("users.id"), unique=True, nullable=True, index=True
+    )
 
+    user = relationship("User")
     encounters = relationship(
         "Encounter",
         back_populates="patient",

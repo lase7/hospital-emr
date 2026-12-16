@@ -1,5 +1,5 @@
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
-import { AuthProvider } from './context/AuthContext'
+import { AuthProvider, useAuth } from './context/AuthContext'
 import ProtectedRoute from './components/ProtectedRoute'
 import RoleGuard from './components/RoleGuard'
 import Layout from './components/Layout'
@@ -11,7 +11,23 @@ import LabQueue from './pages/LabQueue'
 import PharmacyQueue from './pages/PharmacyQueue'
 import InventoryStore from './pages/InventoryStore'
 import AdminUsers from './pages/AdminUsers'
+import PortalOverview from './pages/PortalOverview'
+import PortalRecords from './pages/PortalRecords'
+import PortalProfile from './pages/PortalProfile'
 import NotFound from './pages/NotFound'
+
+/** Send each role to its natural landing page. */
+function HomeRedirect() {
+  const { user } = useAuth()
+  return <Navigate to={user?.role === 'patient' ? '/portal' : '/dashboard'} replace />
+}
+
+/** Staff console pages are off-limits to the patient role. */
+function StaffOnly({ children }) {
+  const { user } = useAuth()
+  if (user?.role === 'patient') return <Navigate to="/portal" replace />
+  return children
+}
 
 export default function App() {
   return (
@@ -23,10 +39,43 @@ export default function App() {
           {/* Everything below requires a valid JWT. */}
           <Route element={<ProtectedRoute />}>
             <Route element={<Layout />}>
-              <Route index element={<Navigate to="/dashboard" replace />} />
-              <Route path="/dashboard" element={<Dashboard />} />
+              <Route index element={<HomeRedirect />} />
+              <Route
+                path="/dashboard"
+                element={
+                  <StaffOnly>
+                    <Dashboard />
+                  </StaffOnly>
+                }
+              />
               <Route path="/patients" element={<PatientDirectory />} />
               <Route path="/patients/:patientId" element={<PatientChart />} />
+
+              {/* Patient portal (role: patient). */}
+              <Route
+                path="/portal"
+                element={
+                  <RoleGuard permission="viewPatientPortal">
+                    <PortalOverview />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/portal/records"
+                element={
+                  <RoleGuard permission="viewPatientPortal">
+                    <PortalRecords />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/portal/profile"
+                element={
+                  <RoleGuard permission="viewPatientPortal">
+                    <PortalProfile />
+                  </RoleGuard>
+                }
+              />
 
               {/* Role-guarded modules (Phase 3). */}
               <Route

@@ -1,9 +1,11 @@
 import {
+  ClipboardList,
   FlaskConical,
   LayoutDashboard,
   Package,
   Pill,
   UserCog,
+  UserRound,
   Users,
 } from 'lucide-react'
 import { can } from './roles'
@@ -13,7 +15,12 @@ import { can } from './roles'
  * user's role to decide whether the item is shown / reachable.
  */
 export const NAV_ITEMS = [
-  { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, end: true, group: 'clinical', permission: null },
+  // Patient portal (role: patient only).
+  { to: '/portal', label: 'Overview', icon: LayoutDashboard, end: true, group: 'portal', permission: 'viewPatientPortal' },
+  { to: '/portal/records', label: 'Medical Records', icon: ClipboardList, group: 'portal', permission: 'viewPatientPortal' },
+  { to: '/portal/profile', label: 'My Profile', icon: UserRound, group: 'portal', permission: 'viewPatientPortal' },
+  // Staff console.
+  { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, end: true, group: 'clinical', permission: 'viewStaffDashboard' },
   { to: '/patients', label: 'Patients', icon: Users, group: 'clinical', permission: 'viewPatients' },
   { to: '/lab', label: 'Lab Queue', icon: FlaskConical, group: 'clinical', permission: 'viewLab' },
   { to: '/pharmacy', label: 'Pharmacy', icon: Pill, group: 'operations', permission: 'viewPharmacy' },
@@ -22,6 +29,7 @@ export const NAV_ITEMS = [
 ]
 
 export const NAV_GROUPS = [
+  { key: 'portal', label: 'My Health' },
   { key: 'clinical', label: 'Clinical' },
   { key: 'operations', label: 'Operations' },
 ]

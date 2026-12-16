@@ -10,6 +10,7 @@ from routers import (
     lab,
     patients,
     pharmacy,
+    portal,
     prescriptions,
     users,
     vitals,
@@ -41,3 +42,4 @@ app.include_router(prescriptions.router)
 app.include_router(lab.router)
 app.include_router(pharmacy.router)
 app.include_router(inventory.router)
+app.include_router(portal.router)

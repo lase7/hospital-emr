@@ -14,6 +14,10 @@ Default logins created (all with password ``password123``):
     lab@hospital.local           (role: lab_tech)
     storekeeper@hospital.local   (role: storekeeper)
     patient@hospital.local       (role: patient)
+
+The ``patient@hospital.local`` login is additionally linked to its own Patient
+chart (MRN-100006, Jordan Blake) with sample encounters, vitals, lab results and
+prescriptions so the patient portal has data to display.
 """
 import argparse
 from datetime import date, timedelta
@@ -98,6 +102,7 @@ def seed(force: bool = False) -> None:
 
         doctor = users["doctor"]
         lab_tech = users["lab_tech"]
+        patient_user = users["patient"]
 
         # ------------------------------------------------------------------ #
         # Inventory
@@ -184,6 +189,19 @@ def seed(force: bool = False) -> None:
                 blood_group="O-",
                 allergies="Aspirin",
             ),
+            # This record is linked to the seeded ``patient@hospital.local``
+            # login so the patient portal can resolve "my" chart.
+            dict(
+                mrn="MRN-100006",
+                first_name="Jordan",
+                last_name="Blake",
+                dob=date(1986, 4, 27),
+                gender="male",
+                phone="+1-202-555-0122",
+                blood_group="A-",
+                allergies="None known",
+                user_id=patient_user.id,
+            ),
         ]
         patients = [Patient(**data) for data in patients_data]
         db.add_all(patients)
@@ -269,6 +287,30 @@ def seed(force: bool = False) -> None:
                     ("Rapid Strep Test", "completed", "Negative", "Negative", False),
                     ("Throat Swab Culture", "pending", None, "No growth", False),
                 ],
+            ),
+            # --- Patient-portal account (Jordan Blake) ---------------------
+            (
+                patients[5],
+                3,
+                "Recurring headaches with light sensitivity",
+                "Migraine without aura",
+                "open",
+                dict(bp_systolic=128, bp_diastolic=82, heart_rate=76, temp_c=36.7, spo2=98),
+                [("Sumatriptan", "50 mg", "as needed", 10, 6)],
+                [
+                    ("CBC", "completed", "6.1 x10^9/L", "4.5-11.0 x10^9/L", False),
+                    ("MRI Brain", "pending", None, "No acute findings", False),
+                ],
+            ),
+            (
+                patients[5],
+                20,
+                "Annual physical review",
+                "Hypertension, stage 1",
+                "closed",
+                dict(bp_systolic=142, bp_diastolic=90, heart_rate=80, temp_c=36.6, spo2=99),
+                [("Lisinopril", "10 mg", "once daily", 90, 90)],
+                [("Lipid Panel", "completed", "LDL 3.9 mmol/L", "< 3.4 mmol/L", True)],
             ),
         ]
 
