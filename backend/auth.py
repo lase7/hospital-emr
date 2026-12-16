@@ -12,7 +12,11 @@ from sqlalchemy.orm import Session
 from database import get_db
 from models import User
 
-SECRET_KEY = os.getenv("EMR_SECRET_KEY", "dev-secret-change-me")
+SECRET_KEY = os.getenv(
+    "EMR_SECRET_KEY",
+    # Dev-only default; must be >= 32 bytes for HS256. Override in production.
+    "dev-secret-change-me-in-production-please-set-EMR_SECRET_KEY",
+)
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("EMR_TOKEN_EXPIRE_MINUTES", "120"))
 
