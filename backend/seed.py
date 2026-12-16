@@ -16,8 +16,10 @@ Default logins created (all with password ``password123``):
     patient@hospital.local       (role: patient)
 
 The ``patient@hospital.local`` login is additionally linked to its own Patient
-chart (MRN-100006, Jordan Blake) with sample encounters, vitals, lab results and
-prescriptions so the patient portal has data to display.
+chart (MRN-100006, Jordan Blake) with sample encounters, vitals, lab results,
+prescriptions and appointments so the patient portal has data to display. A
+secondary physician login, ``doctor2@hospital.local``, is also created so the
+patient booking flow has more than one doctor to choose from.
 """
 import argparse
 from datetime import date, timedelta
@@ -25,6 +27,7 @@ from datetime import date, timedelta
 from auth import hash_password
 from database import Base, SessionLocal, engine
 from models import (
+    Appointment,
     Encounter,
     InventoryItem,
     LabOrder,
@@ -103,6 +106,17 @@ def seed(force: bool = False) -> None:
         doctor = users["doctor"]
         lab_tech = users["lab_tech"]
         patient_user = users["patient"]
+
+        # A second physician so the patient booking flow has someone to choose.
+        doctor2 = User(
+            full_name="Dr. Marcus Webb",
+            email="doctor2@hospital.local",
+            hashed_password=hash_password(DEFAULT_PASSWORD),
+            role="doctor",
+        )
+        db.add(doctor2)
+        db.commit()
+        db.refresh(doctor2)
 
         # ------------------------------------------------------------------ #
         # Inventory
@@ -381,12 +395,42 @@ def seed(force: bool = False) -> None:
 
             db.commit()
 
+        # ------------------------------------------------------------------ #
+        # Appointments (upcoming, past and cancelled)
+        # ------------------------------------------------------------------ #
+        appointments_spec = [
+            # (patient, doctor, offset_days_from_now, reason, status)
+            (patients[5], doctor, 7, "Follow-up: migraine review", "scheduled"),
+            (patients[5], doctor2, 21, "Blood pressure check", "scheduled"),
+            (patients[5], doctor, -10, "Acute headache visit", "completed"),
+            (patients[5], doctor, -35, "Annual physical", "completed"),
+            (patients[5], doctor2, -5, "Follow-up consultation", "cancelled"),
+            (patients[0], doctor, 3, "Cardiology follow-up", "scheduled"),
+            (patients[1], doctor2, 5, "Post-pneumonia review", "scheduled"),
+            (patients[3], doctor, -2, "Diabetes review", "completed"),
+        ]
+        for patient, doc, offset_days, reason, appt_status in appointments_spec:
+            db.add(
+                Appointment(
+                    patient_id=patient.id,
+                    doctor_id=doc.id,
+                    scheduled_at=now + timedelta(days=offset_days),
+                    reason=reason,
+                    status=appt_status,
+                )
+            )
+        db.commit()
+
         print("Seed complete.")
-        print(f"  Users:        {len(DEMO_USERS)} (one per role, all password {DEFAULT_PASSWORD!r})")
+        print(f"  Users:        {len(DEMO_USERS) + 1} (all password {DEFAULT_PASSWORD!r})")
         for full_name, email, role in DEMO_USERS:
             print(f"    {role:<12} {email:<30} {full_name}")
+        print(
+            f"    {'doctor':<12} {doctor2.email:<30} {doctor2.full_name}  (secondary)"
+        )
         print(f"  Patients:     {len(patients)}")
         print(f"  Encounters:   {len(encounters_spec)}")
+        print(f"  Appointments: {len(appointments_spec)}")
         print(f"  Inventory:    {len(INVENTORY_DATA)} items ({sum(1 for i in inventory.values() if i.is_low_stock)} low stock)")
         print(f"  Lab orders:   {lab_order_count}")
     finally:

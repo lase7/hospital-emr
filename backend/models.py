@@ -64,6 +64,11 @@ class Patient(Base):
         back_populates="patient",
         cascade="all, delete-orphan",
     )
+    appointments = relationship(
+        "Appointment",
+        back_populates="patient",
+        cascade="all, delete-orphan",
+    )
 
     def __repr__(self) -> str:  # pragma: no cover - debug helper
         return f"<Patient id={self.id} mrn={self.mrn!r} name={self.first_name} {self.last_name}>"
@@ -215,3 +220,35 @@ class LabOrder(Base):
 
     def __repr__(self) -> str:  # pragma: no cover - debug helper
         return f"<LabOrder id={self.id} test={self.test_name!r} status={self.status!r}>"
+
+
+class Appointment(Base):
+    """A booked visit between a patient and a doctor."""
+
+    __tablename__ = "appointments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    patient_id = Column(Integer, ForeignKey("patients.id"), nullable=False, index=True)
+    doctor_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    scheduled_at = Column(DateTime, nullable=False, index=True)
+    reason = Column(String, nullable=True)
+    # status in {"scheduled", "completed", "cancelled"}
+    status = Column(String, nullable=False, default="scheduled")
+    notes = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    patient = relationship("Patient", back_populates="appointments")
+    doctor = relationship("User")
+
+    @property
+    def patient_name(self):
+        if self.patient is None:
+            return None
+        return f"{self.patient.first_name} {self.patient.last_name}"
+
+    @property
+    def doctor_name(self):
+        return self.doctor.full_name if self.doctor is not None else None
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return f"<Appointment id={self.id} patient_id={self.patient_id} status={self.status!r}>"

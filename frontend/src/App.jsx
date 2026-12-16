@@ -12,8 +12,10 @@ import PharmacyQueue from './pages/PharmacyQueue'
 import InventoryStore from './pages/InventoryStore'
 import AdminUsers from './pages/AdminUsers'
 import PortalOverview from './pages/PortalOverview'
+import PortalAppointments from './pages/PortalAppointments'
 import PortalRecords from './pages/PortalRecords'
 import PortalProfile from './pages/PortalProfile'
+import StaffAppointments from './pages/StaffAppointments'
 import NotFound from './pages/NotFound'
 
 /** Send each role to its natural landing page. */
@@ -61,6 +63,14 @@ export default function App() {
                 }
               />
               <Route
+                path="/portal/appointments"
+                element={
+                  <RoleGuard permission="viewPatientPortal">
+                    <PortalAppointments />
+                  </RoleGuard>
+                }
+              />
+              <Route
                 path="/portal/records"
                 element={
                   <RoleGuard permission="viewPatientPortal">
@@ -73,6 +83,16 @@ export default function App() {
                 element={
                   <RoleGuard permission="viewPatientPortal">
                     <PortalProfile />
+                  </RoleGuard>
+                }
+              />
+
+              {/* Staff appointments board. */}
+              <Route
+                path="/appointments"
+                element={
+                  <RoleGuard permission="viewAppointments">
+                    <StaffAppointments />
                   </RoleGuard>
                 }
               />

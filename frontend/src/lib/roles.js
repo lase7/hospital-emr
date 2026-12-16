@@ -58,6 +58,8 @@ export const PERMISSIONS = {
     'lab_tech',
     'storekeeper',
   ],
+  // Staff-facing appointment board (care team only, no storekeeper).
+  viewAppointments: ['super_admin', 'admin', 'doctor', 'nurse', 'pharmacist', 'lab_tech'],
 }
 
 /** True when `role` holds `permission`. */

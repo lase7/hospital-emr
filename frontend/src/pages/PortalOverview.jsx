@@ -3,7 +3,9 @@ import { Link } from 'react-router-dom'
 import {
   Activity,
   AlertTriangle,
+  CalendarClock,
   CalendarDays,
+  CalendarPlus,
   ClipboardList,
   FlaskConical,
   HeartPulse,
@@ -28,6 +30,7 @@ import {
   formatDateTime,
   hasAllergies,
   initials,
+  isFuture,
 } from '../lib/format'
 
 function StatCard({ icon: Icon, label, value, tone = 'brand' }) {
@@ -57,6 +60,7 @@ export default function PortalOverview() {
   const [vitals, setVitals] = useState([])
   const [labs, setLabs] = useState([])
   const [prescriptions, setPrescriptions] = useState([])
+  const [appointments, setAppointments] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
@@ -64,19 +68,22 @@ export default function PortalOverview() {
     let active = true
     async function load() {
       try {
-        const [profileRes, encountersRes, vitalsRes, labsRes, rxRes] = await Promise.all([
-          api.get('/portal/profile'),
-          api.get('/portal/encounters'),
-          api.get('/portal/vitals'),
-          api.get('/portal/lab-results'),
-          api.get('/portal/prescriptions'),
-        ])
+        const [profileRes, encountersRes, vitalsRes, labsRes, rxRes, apptRes] =
+          await Promise.all([
+            api.get('/portal/profile'),
+            api.get('/portal/encounters'),
+            api.get('/portal/vitals'),
+            api.get('/portal/lab-results'),
+            api.get('/portal/prescriptions'),
+            api.get('/portal/appointments'),
+          ])
         if (!active) return
         setProfile(profileRes.data)
         setEncounters(encountersRes.data)
         setVitals(vitalsRes.data)
         setLabs(labsRes.data)
         setPrescriptions(rxRes.data)
+        setAppointments(apptRes.data)
         setError('')
       } catch (err) {
         if (active) setError(getErrorMessage(err))
@@ -99,6 +106,9 @@ export default function PortalOverview() {
   const pendingRx = prescriptions.filter((rx) => rx.status === 'pending').length
   const recentEncounters = encounters.slice(0, 4)
   const recentLabs = labs.slice(0, 4)
+  const nextAppointment = appointments
+    .filter((appt) => appt.status === 'scheduled' && isFuture(appt.scheduled_at))
+    .sort((a, b) => a.scheduled_at.localeCompare(b.scheduled_at))[0]
   const allergyFlag = hasAllergies(profile?.allergies)
 
   return (
@@ -216,8 +226,55 @@ export default function PortalOverview() {
           </Card>
         </div>
 
-        {/* Latest vitals + recent labs */}
+        {/* Next appointment + latest vitals + recent labs */}
         <div className="space-y-5">
+          <Card>
+            <CardHeader
+              icon={CalendarClock}
+              title="Next appointment"
+              subtitle="Your upcoming visit"
+              action={
+                <Link
+                  to="/portal/appointments"
+                  className="text-xs font-medium text-brand-600 hover:text-brand-700"
+                >
+                  Manage
+                </Link>
+              }
+            />
+            <div className="px-5 py-4">
+              {nextAppointment ? (
+                <div className="flex items-start gap-3">
+                  <span className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600">
+                    <CalendarClock className="h-5 w-5" />
+                  </span>
+                  <div>
+                    <p className="text-sm font-semibold text-slate-800">
+                      {formatDateTime(nextAppointment.scheduled_at)}
+                    </p>
+                    <p className="text-xs text-slate-500">
+                      with {nextAppointment.doctor_name ?? 'your care team'}
+                    </p>
+                    {nextAppointment.reason ? (
+                      <p className="mt-1 text-sm text-slate-600">{nextAppointment.reason}</p>
+                    ) : null}
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center gap-2 py-3 text-center">
+                  <p className="text-sm text-slate-500">No upcoming appointments.</p>
+                  <Link
+                    to="/portal/appointments"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-brand-700"
+                  >
+                    <CalendarPlus className="h-3.5 w-3.5" />
+                    Book appointment
+                  </Link>
+                </div>
+              )}
+            </div>
+          </Card>
+
           <Card>
             <CardHeader
               icon={Activity}

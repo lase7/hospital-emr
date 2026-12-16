@@ -274,6 +274,26 @@ class LabOrderOut(BaseModel):
 
 
 # --------------------------------------------------------------------------- #
+# Appointments
+# --------------------------------------------------------------------------- #
+AppointmentStatus = Literal["scheduled", "completed", "cancelled"]
+
+
+class AppointmentOut(BaseModel):
+    id: int
+    patient_id: int
+    patient_name: Optional[str] = None
+    doctor_id: int
+    doctor_name: Optional[str] = None
+    scheduled_at: datetime
+    reason: Optional[str] = None
+    status: AppointmentStatus = "scheduled"
+    notes: Optional[str] = None
+    created_at: datetime
+    model_config = ConfigDict(from_attributes=True)
+
+
+# --------------------------------------------------------------------------- #
 # Patient portal (self-service, reduced views)
 #
 # These omit staff-only fields (e.g. Encounter.notes, internal ids) so a
@@ -340,6 +360,33 @@ class PortalPrescriptionOut(BaseModel):
     status: PrescriptionStatus = "pending"
     dispensed_at: Optional[datetime] = None
     # NOTE: inventory_item_id, dispensed_by and inventory links are excluded.
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PortalAppointmentCreate(BaseModel):
+    """Patient self-booking payload — the patient comes from the session."""
+    doctor_id: int
+    scheduled_at: datetime
+    reason: Optional[str] = None
+
+
+class PortalAppointmentOut(BaseModel):
+    id: int
+    doctor_id: int
+    doctor_name: Optional[str] = None
+    scheduled_at: datetime
+    reason: Optional[str] = None
+    status: AppointmentStatus = "scheduled"
+    notes: Optional[str] = None
+    created_at: datetime
+    # NOTE: patient_id is intentionally excluded (it is always the caller).
+    model_config = ConfigDict(from_attributes=True)
+
+
+class DoctorOptionOut(BaseModel):
+    """Minimal doctor directory entry for the patient booking flow."""
+    id: int
+    full_name: str
     model_config = ConfigDict(from_attributes=True)
 
 

@@ -58,3 +58,11 @@ export function hasAllergies(value) {
     normalised,
   )
 }
+
+/** True when `value` parses to a date/time at or after "now". */
+export function isFuture(value) {
+  if (!value) return false
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return false
+  return date.getTime() >= Date.now()
+}

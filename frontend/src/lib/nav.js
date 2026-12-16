@@ -1,4 +1,5 @@
 import {
+  CalendarClock,
   ClipboardList,
   FlaskConical,
   LayoutDashboard,
@@ -17,11 +18,13 @@ import { can } from './roles'
 export const NAV_ITEMS = [
   // Patient portal (role: patient only).
   { to: '/portal', label: 'Overview', icon: LayoutDashboard, end: true, group: 'portal', permission: 'viewPatientPortal' },
+  { to: '/portal/appointments', label: 'Appointments', icon: CalendarClock, group: 'portal', permission: 'viewPatientPortal' },
   { to: '/portal/records', label: 'Medical Records', icon: ClipboardList, group: 'portal', permission: 'viewPatientPortal' },
   { to: '/portal/profile', label: 'My Profile', icon: UserRound, group: 'portal', permission: 'viewPatientPortal' },
   // Staff console.
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, end: true, group: 'clinical', permission: 'viewStaffDashboard' },
   { to: '/patients', label: 'Patients', icon: Users, group: 'clinical', permission: 'viewPatients' },
+  { to: '/appointments', label: 'Appointments', icon: CalendarClock, group: 'clinical', permission: 'viewAppointments' },
   { to: '/lab', label: 'Lab Queue', icon: FlaskConical, group: 'clinical', permission: 'viewLab' },
   { to: '/pharmacy', label: 'Pharmacy', icon: Pill, group: 'operations', permission: 'viewPharmacy' },
   { to: '/inventory', label: 'Inventory', icon: Package, group: 'operations', permission: 'viewInventory' },
