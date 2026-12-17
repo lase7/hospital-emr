@@ -29,6 +29,12 @@ For the Patient Community Platform (Stage 1) the database is seeded with the
 four support lounges, pseudonymous community profiles for every demo patient,
 and a set of realistic starter posts, Hope Wall milestones, replies and empathy
 reactions so the lounges and wall feel alive immediately.
+
+For Stage 2 (Care Team & Peer Buddy Messaging) a second patient login
+(``patient2@hospital.local``, linked to Aisha Khan's chart) is created and two
+sample conversations are seeded: a ``care_team`` thread between the portal
+patient and Dr. Evelyn Stone, and a ``peer_buddy`` thread between the portal
+patient and Aisha's opted-in community handle.
 """
 import argparse
 from datetime import date, timedelta
@@ -39,11 +45,14 @@ from models import (
     Appointment,
     CommunityPost,
     CommunityProfile,
+    Conversation,
+    ConversationParticipant,
     Encounter,
     InventoryItem,
     Invoice,
     LabOrder,
     Lounge,
+    Message,
     Patient,
     Payment,
     PostReaction,
@@ -464,6 +473,18 @@ def seed(force: bool = False) -> None:
         db.commit()
         db.refresh(doctor2)
 
+        # A second patient login, linked to Aisha Khan's chart below, so the
+        # Stage 2 peer-buddy messaging flow has a real counterpart to chat with.
+        patient_user2 = User(
+            full_name="Aisha Khan",
+            email="patient2@hospital.local",
+            hashed_password=hash_password(DEFAULT_PASSWORD),
+            role="patient",
+        )
+        db.add(patient_user2)
+        db.commit()
+        db.refresh(patient_user2)
+
         # ------------------------------------------------------------------ #
         # Inventory
         # ------------------------------------------------------------------ #
@@ -528,6 +549,9 @@ def seed(force: bool = False) -> None:
                 phone="+1-202-555-0110",
                 blood_group="B-",
                 allergies="Sulfa drugs",
+                # Linked to the ``patient2@hospital.local`` login so the Stage 2
+                # peer-buddy messaging flow has a second real participant.
+                user_id=patient_user2.id,
             ),
             dict(
                 mrn="MRN-100004",
@@ -1002,12 +1026,121 @@ def seed(force: bool = False) -> None:
             reaction_count += 1
         db.commit()
 
+        # ------------------------------------------------------------------ #
+        # Care Team & Peer Buddy Messaging (Stage 2)
+        #
+        # Two seeded threads for the portal patient (Jordan Blake):
+        #   * a ``care_team`` chat with Dr. Evelyn Stone, and
+        #   * a ``peer_buddy`` chat with Aisha Khan (handle "QuietStrength").
+        # Each leaves the patient with one unread message so the inbox badge is
+        # visible straight away.
+        # ------------------------------------------------------------------ #
+        def _seed_conversation(conv_type, participant_ids, message_spec, read_upto):
+            """Create a conversation, its messages and per-participant read state.
+
+            ``message_spec`` is a list of ``(sender_user_id, body, minutes_ago)``
+            and ``read_upto`` maps ``user_id -> minutes_ago`` of their last read.
+            """
+            conversation = Conversation(conversation_type=conv_type)
+            db.add(conversation)
+            db.commit()
+            db.refresh(conversation)
+
+            for uid in participant_ids:
+                minutes = read_upto.get(uid)
+                db.add(
+                    ConversationParticipant(
+                        conversation_id=conversation.id,
+                        user_id=uid,
+                        last_read_at=(now - timedelta(minutes=minutes))
+                        if minutes is not None
+                        else None,
+                    )
+                )
+            db.commit()
+
+            last_moment = None
+            for sender_id, body, minutes_ago in message_spec:
+                moment = now - timedelta(minutes=minutes_ago)
+                db.add(
+                    Message(
+                        conversation_id=conversation.id,
+                        sender_user_id=sender_id,
+                        body=body,
+                        created_at=moment,
+                    )
+                )
+                last_moment = moment
+            if last_moment is not None:
+                conversation.updated_at = last_moment
+            db.commit()
+            db.refresh(conversation)
+            return conversation
+
+        # care_team: patient <-> Dr. Evelyn Stone.
+        _seed_conversation(
+            "care_team",
+            [patient_user.id, doctor.id],
+            [
+                (
+                    doctor.id,
+                    "Hi Jordan, just checking in on how you've been feeling "
+                    "since your last visit.",
+                    2880,
+                ),
+                (
+                    patient_user.id,
+                    "Thanks, Dr. Stone. The headaches are a bit better but I "
+                    "still get them in the afternoons.",
+                    2760,
+                ),
+                (
+                    doctor.id,
+                    "That's good to hear. Keep a note of when they start and "
+                    "we'll review at your next appointment.",
+                    1500,
+                ),
+            ],
+            # Patient read up to the 2nd message -> the 3rd is unread (1).
+            {patient_user.id: 2760, doctor.id: 1500},
+        )
+
+        # peer_buddy: patient <-> Aisha (handle "QuietStrength").
+        _seed_conversation(
+            "peer_buddy",
+            [patient_user.id, patient_user2.id],
+            [
+                (
+                    patient_user2.id,
+                    "Hi! I saw your post about the migraines — I get them too, "
+                    "you're not alone.",
+                    2000,
+                ),
+                (
+                    patient_user.id,
+                    "Thank you, that really helps. Some days it's hard to "
+                    "explain to people who haven't been through it.",
+                    1900,
+                ),
+                (
+                    patient_user2.id,
+                    "I know exactly what you mean. Here if you ever want to "
+                    "talk — one day at a time.",
+                    900,
+                ),
+            ],
+            {patient_user.id: 1900, patient_user2.id: 900},
+        )
+
         print("Seed complete.")
-        print(f"  Users:        {len(DEMO_USERS) + 1} (all password {DEFAULT_PASSWORD!r})")
+        print(f"  Users:        {len(DEMO_USERS) + 2} (all password {DEFAULT_PASSWORD!r})")
         for full_name, email, role in DEMO_USERS:
             print(f"    {role:<12} {email:<30} {full_name}")
         print(
             f"    {'doctor':<12} {doctor2.email:<30} {doctor2.full_name}  (secondary)"
+        )
+        print(
+            f"    {'patient':<12} {patient_user2.email:<30} {patient_user2.full_name}  (peer-buddy)"
         )
         print(f"  Patients:     {len(patients)}")
         print(f"  Encounters:   {len(encounters_spec)}")
@@ -1026,6 +1159,11 @@ def seed(force: bool = False) -> None:
             f"{len(COMMUNITY_PROFILES_DATA)} profiles, {len(COMMUNITY_POSTS_DATA)} posts "
             f"({sum(1 for p in COMMUNITY_POSTS_DATA if p[0] == 'hope_milestone')} Hope Wall), "
             f"{reply_count} replies, {reaction_count} reactions"
+        )
+        print(
+            "  Messaging:    2 conversations "
+            "(1 care_team with Dr. Stone, 1 peer_buddy with QuietStrength), "
+            "3 messages each"
         )
     finally:
         db.close()

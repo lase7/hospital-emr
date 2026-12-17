@@ -783,3 +783,154 @@ class CommunityReportOut(BaseModel):
     post_id: int
     is_reported: bool = True
     status: str = "reported"
+
+
+# --------------------------------------------------------------------------- #
+# Patient Community Platform (Stage 2): Care Team & Peer Buddy messaging.
+#
+# Privacy contract (enforced in the router, not just the UI):
+#
+#   * ``care_team`` threads connect a patient with hospital staff and expose the
+#     staff member's real name + role.
+#   * ``peer_buddy`` threads connect two opted-in patients and expose *only*
+#     their ``display_handle`` / ``avatar_color`` — never a name, email or MRN.
+#   * Only conversation participants can read or send (403 otherwise).
+# --------------------------------------------------------------------------- #
+ConversationType = Literal["care_team", "peer_buddy"]
+
+
+class ConversationCounterpartOut(BaseModel):
+    """The "other side" of a conversation, as seen by the viewer.
+
+    For a patient viewing a ``care_team`` thread the counterpart is the staff
+    member (``display_name`` + ``role``); for a ``peer_buddy`` thread it is the
+    other patient's ``display_handle`` only. Staff viewing a ``care_team``
+    thread see the patient (``display_name`` + ``mrn``).
+    """
+
+    display_name: str
+    is_staff: bool = False
+    role: Optional[str] = None
+    avatar_color: Optional[AvatarColor] = None
+    handle: Optional[str] = None
+    mrn: Optional[str] = None
+
+
+class MessageOut(BaseModel):
+    """A single message in a thread.
+
+    ``is_mine`` drives the bubble alignment. Sender identity is
+    conversation-type aware: staff/patient names for ``care_team``; handle +
+    avatar only for ``peer_buddy``.
+    """
+
+    id: int
+    conversation_id: int
+    body: str
+    created_at: datetime
+    is_mine: bool = False
+    sender_handle: Optional[str] = None
+    sender_avatar_color: Optional[AvatarColor] = None
+    sender_name: Optional[str] = None
+    sender_role: Optional[str] = None
+
+
+class PortalConversationOut(BaseModel):
+    """A conversation as listed in the patient portal inbox."""
+
+    id: int
+    conversation_type: ConversationType
+    created_at: datetime
+    updated_at: datetime
+    is_muted: bool = False
+    unread_count: int = 0
+    last_message_preview: Optional[str] = None
+    last_message_at: Optional[datetime] = None
+    counterpart: Optional[ConversationCounterpartOut] = None
+
+
+class ConversationThreadOut(BaseModel):
+    """A full message thread (oldest message first)."""
+
+    id: int
+    conversation_type: ConversationType
+    created_at: datetime
+    updated_at: datetime
+    is_muted: bool = False
+    counterpart: Optional[ConversationCounterpartOut] = None
+    messages: List[MessageOut] = []
+
+
+class StaffConversationOut(BaseModel):
+    """A ``care_team`` conversation as listed on the staff messaging desk."""
+
+    id: int
+    conversation_type: ConversationType
+    created_at: datetime
+    updated_at: datetime
+    unread_count: int = 0
+    last_message_preview: Optional[str] = None
+    last_message_at: Optional[datetime] = None
+    patient_id: Optional[int] = None
+    patient_name: Optional[str] = None
+    patient_mrn: Optional[str] = None
+
+
+class StaffContactOut(BaseModel):
+    """A hospital staff member a patient may start a care-team chat with."""
+
+    id: int
+    full_name: str
+    role: Role
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PeerContactOut(BaseModel):
+    """An opted-in community peer (pseudonymous — handle + avatar only)."""
+
+    display_handle: str
+    avatar_color: AvatarColor = "brand"
+
+
+class ConversationCreate(BaseModel):
+    """Start (or reuse) a conversation.
+
+    ``care_team`` requires ``staff_user_id``; ``peer_buddy`` requires
+    ``peer_handle`` (the counterpart's community handle).
+    """
+
+    conversation_type: ConversationType
+    staff_user_id: Optional[int] = None
+    peer_handle: Optional[str] = None
+    message: Optional[str] = Field(None, max_length=4000)
+
+    @field_validator("message")
+    @classmethod
+    def _clean_message(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
+class MessageCreate(BaseModel):
+    """Send a message into a conversation."""
+
+    body: str = Field(..., min_length=1, max_length=4000)
+
+    @field_validator("body")
+    @classmethod
+    def _body_not_blank(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("body must not be blank")
+        return cleaned
+
+
+class ConversationMuteUpdate(BaseModel):
+    """Toggle / set a conversation's mute state for the caller.
+
+    When ``is_muted`` is omitted the current value is flipped.
+    """
+
+    is_muted: Optional[bool] = None

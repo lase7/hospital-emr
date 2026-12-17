@@ -51,6 +51,10 @@ BILLING_SETTLE_ROLES = SUPER_ADMIN_ROLES
 # Scriptural-healing chaplaincy desk: super admins and the clinical care team
 # may review prayer requests and mark them as prayed for.
 CHAPLAINCY_ROLES = ("super_admin", "admin", "doctor", "nurse")
+# Hospital staff who take part in patient care-team messaging (Stage 2). These
+# roles may use the staff messaging desk and be the staff counterpart of a
+# patient's ``care_team`` conversation.
+MESSAGING_STAFF_ROLES = ("super_admin", "admin", "doctor", "nurse")
 
 
 # --------------------------------------------------------------------------- #

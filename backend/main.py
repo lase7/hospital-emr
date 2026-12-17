@@ -11,6 +11,7 @@ from routers import (
     inventory,
     invoices,
     lab,
+    messaging,
     patients,
     payments,
     pharmacy,
@@ -51,6 +52,8 @@ app.include_router(portal.router)
 app.include_router(community.router)
 app.include_router(scriptural_healing.portal_router)
 app.include_router(scriptural_healing.staff_router)
+app.include_router(messaging.portal_router)
+app.include_router(messaging.staff_router)
 app.include_router(appointments.router)
 app.include_router(invoices.router)
 app.include_router(payments.router)

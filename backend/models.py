@@ -553,3 +553,103 @@ class PostReaction(Base):
             f"<PostReaction id={self.id} post_id={self.post_id} "
             f"type={self.reaction_type!r}>"
         )
+
+
+# --------------------------------------------------------------------------- #
+# Patient Community Platform (Stage 2)
+#
+# Care Team & Peer Buddy Messaging. A ``Conversation`` is a private 1:1 thread
+# between two logged-in users:
+#
+#   * ``care_team``  — a patient with hospital staff (doctor / nurse / admin);
+#                      the staff member's real name + role are shown.
+#   * ``peer_buddy`` — two opted-in patients. Both must have a
+#                      ``CommunityProfile`` with ``opted_in == True`` and only
+#                      their ``display_handle`` / ``avatar_color`` are ever
+#                      exposed — never a real name, email or MRN.
+#
+# Membership is modelled explicitly by ``ConversationParticipant`` (with its own
+# per-user ``is_muted`` / ``last_read_at``), and ``Message`` rows hang off the
+# conversation. Access is participant-only (enforced in the messaging router).
+# --------------------------------------------------------------------------- #
+class Conversation(Base):
+    """A private 1:1 messaging thread (care team or peer buddy)."""
+
+    __tablename__ = "conversations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    # conversation_type in {"care_team", "peer_buddy"}
+    conversation_type = Column(String, nullable=False, index=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    updated_at = Column(
+        DateTime, default=utcnow, onupdate=utcnow, nullable=False, index=True
+    )
+
+    participants = relationship(
+        "ConversationParticipant",
+        back_populates="conversation",
+        cascade="all, delete-orphan",
+    )
+    messages = relationship(
+        "Message",
+        back_populates="conversation",
+        cascade="all, delete-orphan",
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return f"<Conversation id={self.id} type={self.conversation_type!r}>"
+
+
+class ConversationParticipant(Base):
+    """Membership + per-user read/mute state for a conversation."""
+
+    __tablename__ = "conversation_participants"
+    __table_args__ = (
+        UniqueConstraint(
+            "conversation_id", "user_id", name="uq_conversation_participant"
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    conversation_id = Column(
+        Integer, ForeignKey("conversations.id"), nullable=False, index=True
+    )
+    user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    is_muted = Column(Boolean, nullable=False, default=False)
+    # When the participant last opened the thread; ``None`` means "never read".
+    last_read_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    conversation = relationship("Conversation", back_populates="participants")
+    user = relationship("User")
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return (
+            f"<ConversationParticipant id={self.id} "
+            f"conversation_id={self.conversation_id} user_id={self.user_id}>"
+        )
+
+
+class Message(Base):
+    """A single message within a conversation."""
+
+    __tablename__ = "messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+    conversation_id = Column(
+        Integer, ForeignKey("conversations.id"), nullable=False, index=True
+    )
+    sender_user_id = Column(
+        Integer, ForeignKey("users.id"), nullable=False, index=True
+    )
+    body = Column(Text, nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False, index=True)
+
+    conversation = relationship("Conversation", back_populates="messages")
+    sender = relationship("User")
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return (
+            f"<Message id={self.id} conversation_id={self.conversation_id} "
+            f"sender_user_id={self.sender_user_id}>"
+        )

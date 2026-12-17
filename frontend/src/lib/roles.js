@@ -63,6 +63,9 @@ export const PERMISSIONS = {
   ],
   // Staff-facing appointment board (care team only, no storekeeper).
   viewAppointments: ['super_admin', 'admin', 'doctor', 'nurse', 'pharmacist', 'lab_tech'],
+  // Care Team messaging desk (Stage 2). Peer-buddy threads are patients-only and
+  // never appear here; this permission gates the staff care-team inbox.
+  viewMessages: ['super_admin', 'admin', 'doctor', 'nurse'],
 }
 
 /** True when `role` holds `permission`. */

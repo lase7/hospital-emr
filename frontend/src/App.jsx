@@ -16,8 +16,10 @@ import PortalAppointments from './pages/PortalAppointments'
 import PortalRecords from './pages/PortalRecords'
 import PortalScriptural from './pages/PortalScriptural'
 import PortalCommunity from './pages/PortalCommunity'
+import PortalMessages from './pages/PortalMessages'
 import PortalBilling from './pages/PortalBilling'
 import PortalProfile from './pages/PortalProfile'
+import StaffMessages from './pages/StaffMessages'
 import StaffAppointments from './pages/StaffAppointments'
 import StaffBilling from './pages/StaffBilling'
 import NotFound from './pages/NotFound'
@@ -99,6 +101,14 @@ export default function App() {
                 }
               />
               <Route
+                path="/portal/messages"
+                element={
+                  <RoleGuard permission="viewPatientPortal">
+                    <PortalMessages />
+                  </RoleGuard>
+                }
+              />
+              <Route
                 path="/portal/billing"
                 element={
                   <RoleGuard permission="viewPatientPortal">
@@ -121,6 +131,16 @@ export default function App() {
                 element={
                   <RoleGuard permission="viewAppointments">
                     <StaffAppointments />
+                  </RoleGuard>
+                }
+              />
+
+              {/* Staff care-team messaging desk. */}
+              <Route
+                path="/messages"
+                element={
+                  <RoleGuard permission="viewMessages">
+                    <StaffMessages />
                   </RoleGuard>
                 }
               />
