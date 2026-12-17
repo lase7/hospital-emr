@@ -3,6 +3,7 @@ import {
   CalendarClock,
   ClipboardList,
   FlaskConical,
+  HeartHandshake,
   LayoutDashboard,
   Package,
   Pill,
@@ -23,6 +24,7 @@ export const NAV_ITEMS = [
   { to: '/portal/appointments', label: 'Appointments', icon: CalendarClock, group: 'portal', permission: 'viewPatientPortal' },
   { to: '/portal/records', label: 'Medical Records', icon: ClipboardList, group: 'portal', permission: 'viewPatientPortal' },
   { to: '/portal/scriptural', label: 'Scriptural Healing', icon: BookHeart, group: 'portal', permission: 'viewPatientPortal' },
+  { to: '/portal/community', label: 'Community', icon: HeartHandshake, group: 'portal', permission: 'viewPatientPortal' },
   { to: '/portal/billing', label: 'Billing', icon: Receipt, group: 'portal', permission: 'viewPatientPortal' },
   { to: '/portal/profile', label: 'My Profile', icon: UserRound, group: 'portal', permission: 'viewPatientPortal' },
   // Staff console.

@@ -11,6 +11,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import relationship
 
@@ -398,4 +399,157 @@ class PrayerRequest(Base):
         return (
             f"<PrayerRequest id={self.id} status={self.status!r} "
             f"anonymous={self.is_anonymous}>"
+        )
+
+
+# --------------------------------------------------------------------------- #
+# Patient Community Platform (Stage 1)
+#
+# Pseudonymous peer-support: a patient's *legal* identity (name, email, MRN)
+# never appears in any community payload — only their chosen ``display_handle``
+# and ``avatar_color``. ``CommunityProfile`` is the opt-in gate: a patient can
+# browse, but may only post / reply / react once they have picked a handle and
+# accepted the community guidelines.
+# --------------------------------------------------------------------------- #
+class CommunityProfile(Base):
+    """A patient's pseudonymous community identity (opt-in gate)."""
+
+    __tablename__ = "community_profiles"
+
+    id = Column(Integer, primary_key=True, index=True)
+    patient_id = Column(
+        Integer,
+        ForeignKey("patients.id"),
+        unique=True,
+        nullable=False,
+        index=True,
+    )
+    display_handle = Column(String, unique=True, index=True, nullable=False)
+    # Named palette key (e.g. "brand", "rose", "sky") used by the UI.
+    avatar_color = Column(String, nullable=False, default="brand")
+    bio = Column(Text, nullable=True)
+    opted_in = Column(Boolean, nullable=False, default=False)
+    accepted_guidelines_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    patient = relationship("Patient")
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return (
+            f"<CommunityProfile id={self.id} handle={self.display_handle!r} "
+            f"opted_in={self.opted_in}>"
+        )
+
+
+class Lounge(Base):
+    """A themed peer-support room."""
+
+    __tablename__ = "lounges"
+
+    id = Column(Integer, primary_key=True, index=True)
+    slug = Column(String, unique=True, index=True, nullable=False)
+    name = Column(String, nullable=False)
+    description = Column(Text, nullable=True)
+    category = Column(String, nullable=True)
+    icon = Column(String, nullable=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return f"<Lounge id={self.id} slug={self.slug!r}>"
+
+
+class CommunityPost(Base):
+    """A lounge conversation or a Hope Wall milestone."""
+
+    __tablename__ = "community_posts"
+
+    id = Column(Integer, primary_key=True, index=True)
+    # Null for Hope Wall milestones (post_type == "hope_milestone").
+    lounge_id = Column(
+        Integer, ForeignKey("lounges.id"), nullable=True, index=True
+    )
+    author_patient_id = Column(
+        Integer, ForeignKey("patients.id"), nullable=False, index=True
+    )
+    # post_type in {"lounge", "hope_milestone"}
+    post_type = Column(String, nullable=False, default="lounge", index=True)
+    title = Column(String, nullable=True)
+    body = Column(Text, nullable=False)
+    is_reported = Column(Boolean, nullable=False, default=False)
+    report_reason = Column(String, nullable=True)
+    is_hidden = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False, index=True)
+
+    lounge = relationship("Lounge")
+    replies = relationship(
+        "PostReply",
+        back_populates="post",
+        cascade="all, delete-orphan",
+    )
+    reactions = relationship(
+        "PostReaction",
+        back_populates="post",
+        cascade="all, delete-orphan",
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return (
+            f"<CommunityPost id={self.id} type={self.post_type!r} "
+            f"lounge_id={self.lounge_id}>"
+        )
+
+
+class PostReply(Base):
+    """A reply within a community post's thread."""
+
+    __tablename__ = "post_replies"
+
+    id = Column(Integer, primary_key=True, index=True)
+    post_id = Column(
+        Integer, ForeignKey("community_posts.id"), nullable=False, index=True
+    )
+    author_patient_id = Column(
+        Integer, ForeignKey("patients.id"), nullable=False, index=True
+    )
+    body = Column(Text, nullable=False)
+    is_hidden = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    post = relationship("CommunityPost", back_populates="replies")
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return f"<PostReply id={self.id} post_id={self.post_id}>"
+
+
+class PostReaction(Base):
+    """An empathy reaction left on a community post.
+
+    A patient may hold at most one of each reaction type per post (enforced by
+    the unique constraint below), so the reactions endpoint is a clean toggle.
+    """
+
+    __tablename__ = "post_reactions"
+    __table_args__ = (
+        UniqueConstraint(
+            "post_id", "patient_id", "reaction_type", name="uq_post_reaction"
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    post_id = Column(
+        Integer, ForeignKey("community_posts.id"), nullable=False, index=True
+    )
+    patient_id = Column(
+        Integer, ForeignKey("patients.id"), nullable=False, index=True
+    )
+    # reaction_type in {"strength", "praying", "celebrating"}
+    reaction_type = Column(String, nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    post = relationship("CommunityPost", back_populates="reactions")
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return (
+            f"<PostReaction id={self.id} post_id={self.post_id} "
+            f"type={self.reaction_type!r}>"
         )

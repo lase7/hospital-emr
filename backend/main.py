@@ -6,6 +6,7 @@ from database import init_db
 from routers import (
     appointments,
     auth,
+    community,
     encounters,
     inventory,
     invoices,
@@ -47,6 +48,7 @@ app.include_router(lab.router)
 app.include_router(pharmacy.router)
 app.include_router(inventory.router)
 app.include_router(portal.router)
+app.include_router(community.router)
 app.include_router(scriptural_healing.portal_router)
 app.include_router(scriptural_healing.staff_router)
 app.include_router(appointments.router)

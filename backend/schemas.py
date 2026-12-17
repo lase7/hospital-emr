@@ -1,7 +1,8 @@
 """Pydantic v2 schemas (request/response models) for the Hospital EMR (P
 hase 4)."""
+import re
 from datetime import date, datetime
-from typing import List, Literal, Optional
+from typing import Dict, List, Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -598,3 +599,187 @@ class StaffPrayerRequestOut(BaseModel):
     patient_mrn: Optional[str] = None
     prayed_at: Optional[datetime] = None
     model_config = ConfigDict(from_attributes=True)
+
+
+# --------------------------------------------------------------------------- #
+# Patient Community Platform (Stage 1)
+#
+# Pseudonymous peer support. No response here ever carries a patient's real
+# name, email, MRN or internal ``patient_id`` — only a ``display_handle`` and
+# ``avatar_color``. These schemas power the patient portal's "Community" and
+# "The Hope Wall" views.
+# --------------------------------------------------------------------------- #
+CommunityPostType = Literal["lounge", "hope_milestone"]
+ReactionType = Literal["strength", "praying", "celebrating"]
+# Named palette keys shared with the frontend avatar picker.
+AvatarColor = Literal[
+    "brand", "rose", "amber", "emerald", "sky", "violet", "teal", "slate"
+]
+
+COMMUNITY_GUIDELINES = (
+    "Peer support is for encouragement and shared experience\u2014not medical "
+    "advice. For urgent symptoms, contact your care team."
+)
+
+
+class CommunityProfileOut(BaseModel):
+    """A patient's own community identity (never exposes their real identity).
+
+    ``id``/``display_handle`` are ``None`` until the patient opts in, so a
+    single GET can drive the first-time onboarding gate.
+    """
+
+    id: Optional[int] = None
+    display_handle: Optional[str] = None
+    avatar_color: AvatarColor = "brand"
+    bio: Optional[str] = None
+    opted_in: bool = False
+    accepted_guidelines_at: Optional[datetime] = None
+    created_at: Optional[datetime] = None
+    # NOTE: patient_id is intentionally excluded (it is always the caller).
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CommunityProfileUpsert(BaseModel):
+    """Set or update the caller's pseudonymous community profile.
+
+    Opting in requires ``accepted_guidelines=True`` and a unique handle; the
+    backend stamps ``accepted_guidelines_at`` the first time guidelines are
+    accepted.
+    """
+
+    display_handle: str = Field(..., min_length=2, max_length=32)
+    avatar_color: AvatarColor = "brand"
+    bio: Optional[str] = Field(None, max_length=280)
+    opted_in: bool = False
+    accepted_guidelines: bool = False
+
+    @field_validator("display_handle")
+    @classmethod
+    def _clean_handle(cls, value: str) -> str:
+        cleaned = value.strip()
+        if len(cleaned) < 2:
+            raise ValueError("display_handle must be at least 2 characters")
+        if not re.fullmatch(r"[A-Za-z0-9 _.\-]+", cleaned):
+            raise ValueError(
+                "display_handle may only contain letters, numbers, spaces and . _ -"
+            )
+        return cleaned
+
+    @field_validator("bio")
+    @classmethod
+    def _clean_bio(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
+class LoungeOut(BaseModel):
+    id: int
+    slug: str
+    name: str
+    description: Optional[str] = None
+    category: Optional[str] = None
+    icon: Optional[str] = None
+    post_count: int = 0
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CommunityPostCreate(BaseModel):
+    """Create a lounge conversation or a Hope Wall milestone."""
+
+    post_type: CommunityPostType = "lounge"
+    lounge_id: Optional[int] = None
+    title: Optional[str] = Field(None, max_length=120)
+    body: str = Field(..., min_length=1, max_length=4000)
+
+    @field_validator("body")
+    @classmethod
+    def _body_not_blank(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("body must not be blank")
+        return cleaned
+
+    @field_validator("title")
+    @classmethod
+    def _clean_title(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
+class CommunityPostOut(BaseModel):
+    """A community post as seen by patients: pseudonymous and tidy."""
+
+    id: int
+    post_type: CommunityPostType
+    lounge_id: Optional[int] = None
+    title: Optional[str] = None
+    body: str
+    created_at: datetime
+    author_handle: str = "Anonymous"
+    author_avatar_color: AvatarColor = "slate"
+    reaction_counts: Dict[str, int] = {}
+    my_reactions: List[ReactionType] = []
+    reply_count: int = 0
+    is_reported: bool = False
+    # NOTE: author_patient_id is intentionally excluded.
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PostReplyCreate(BaseModel):
+    body: str = Field(..., min_length=1, max_length=2000)
+
+    @field_validator("body")
+    @classmethod
+    def _reply_not_blank(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("body must not be blank")
+        return cleaned
+
+
+class PostReplyOut(BaseModel):
+    id: int
+    post_id: int
+    body: str
+    created_at: datetime
+    author_handle: str = "Anonymous"
+    author_avatar_color: AvatarColor = "slate"
+    # NOTE: author_patient_id is intentionally excluded.
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ReactionToggleIn(BaseModel):
+    reaction_type: ReactionType
+
+
+class ReactionSummaryOut(BaseModel):
+    """Updated reaction state after a toggle."""
+
+    post_id: int
+    reaction_counts: Dict[str, int] = {}
+    my_reactions: List[ReactionType] = []
+
+
+class CommunityReportIn(BaseModel):
+    reason: str = Field(..., min_length=1, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _reason_not_blank(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("reason must not be blank")
+        return cleaned
+
+
+class CommunityReportOut(BaseModel):
+    """Acknowledgement that a post was flagged for staff/chaplaincy review."""
+
+    post_id: int
+    is_reported: bool = True
+    status: str = "reported"

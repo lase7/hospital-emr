@@ -15,6 +15,7 @@ import PortalOverview from './pages/PortalOverview'
 import PortalAppointments from './pages/PortalAppointments'
 import PortalRecords from './pages/PortalRecords'
 import PortalScriptural from './pages/PortalScriptural'
+import PortalCommunity from './pages/PortalCommunity'
 import PortalBilling from './pages/PortalBilling'
 import PortalProfile from './pages/PortalProfile'
 import StaffAppointments from './pages/StaffAppointments'
@@ -86,6 +87,14 @@ export default function App() {
                 element={
                   <RoleGuard permission="viewPatientPortal">
                     <PortalScriptural />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/portal/community"
+                element={
+                  <RoleGuard permission="viewPatientPortal">
+                    <PortalCommunity />
                   </RoleGuard>
                 }
               />

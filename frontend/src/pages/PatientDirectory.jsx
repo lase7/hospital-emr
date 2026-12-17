@@ -20,16 +20,21 @@ export default function PatientDirectory() {
   const navigate = useNavigate()
   const { user } = useAuth()
   const canRegister = can(user?.role, 'managePatients')
+  // The registry endpoint is staff-only: a patient calling it would receive a
+  // 403, so the fetch below must never run for the patient role.
+  const isStaff = Boolean(user?.role) && user.role !== 'patient'
   const [patients, setPatients] = useState([])
   const [query, setQuery] = useState('')
-  const [loading, setLoading] = useState(true)
+  const [loading, setLoading] = useState(isStaff)
   const [error, setError] = useState('')
   const [modalOpen, setModalOpen] = useState(false)
   const [banner, setBanner] = useState('')
   const firstLoad = useRef(true)
 
-  // Debounced, live search against the backend.
+  // Debounced, live search against the backend (staff only).
   useEffect(() => {
+    if (!isStaff) return undefined
+
     const term = query.trim()
     const controller = new AbortController()
 
@@ -59,7 +64,7 @@ export default function PatientDirectory() {
       controller.abort()
       clearTimeout(timer)
     }
-  }, [query])
+  }, [query, isStaff])
 
   function handleCreated(patient) {
     setBanner(`Patient ${patientName(patient)} (${patient.mrn}) registered.`)
@@ -72,6 +77,22 @@ export default function PatientDirectory() {
   }
 
   const summary = useMemo(() => `${patients.length} record${patients.length === 1 ? '' : 's'}`, [patients])
+
+  // Patients have no access to the staff registry — show a clear notice instead
+  // of firing a request that would 403.
+  if (!isStaff) {
+    return (
+      <div className="animate-fade-in">
+        <Card>
+          <EmptyState
+            icon={Users}
+            title="Patient directory is staff-only"
+            description="Your account doesn’t have access to the patient registry."
+          />
+        </Card>
+      </div>
+    )
+  }
 
   return (
     <div className="animate-fade-in space-y-5">

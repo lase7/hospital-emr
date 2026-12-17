@@ -24,6 +24,11 @@ created so the patient booking flow has more than one doctor to choose from.
 Finally, a curated library of 12 healing and comfort scriptures is seeded for
 the Scriptural Healing (spiritual care) module, along with a few sample prayer
 requests (including an anonymous one) tied to the portal patient.
+
+For the Patient Community Platform (Stage 1) the database is seeded with the
+four support lounges, pseudonymous community profiles for every demo patient,
+and a set of realistic starter posts, Hope Wall milestones, replies and empathy
+reactions so the lounges and wall feel alive immediately.
 """
 import argparse
 from datetime import date, timedelta
@@ -32,12 +37,17 @@ from auth import hash_password
 from database import Base, SessionLocal, engine
 from models import (
     Appointment,
+    CommunityPost,
+    CommunityProfile,
     Encounter,
     InventoryItem,
     Invoice,
     LabOrder,
+    Lounge,
     Patient,
     Payment,
+    PostReaction,
+    PostReply,
     PrayerRequest,
     Prescription,
     Scripture,
@@ -188,6 +198,218 @@ PRAYER_REQUESTS_DATA = [
         False,
         "pending",
     ),
+]
+
+
+# --------------------------------------------------------------------------- #
+# Patient Community Platform (Stage 1): pseudonymous support lounges, starter
+# posts, Hope Wall milestones, threaded replies and empathy reactions.
+# --------------------------------------------------------------------------- #
+LOUNGES_DATA = [
+    # (slug, name, description, category, icon)
+    (
+        "recovery-rehab",
+        "Recovery & Rehab",
+        "Cheer each other on through physical recovery and rehabilitation.",
+        "recovery",
+        "Activity",
+    ),
+    (
+        "chronic-care-warriors",
+        "Chronic Care Warriors",
+        "A steady place for those living with long-term conditions.",
+        "chronic",
+        "HeartPulse",
+    ),
+    (
+        "post-surgery-support",
+        "Post-Surgery Support",
+        "Healing together, one day at a time, after a procedure.",
+        "surgery",
+        "Stethoscope",
+    ),
+    (
+        "daily-encouragement",
+        "Daily Encouragement",
+        "A kind word and a bright start to every day.",
+        "encouragement",
+        "Sun",
+    ),
+]
+
+# (display_handle, patient_index, avatar_color, bio) — all opted-in members.
+COMMUNITY_PROFILES_DATA = [
+    ("BrightPath", 5, "brand", "Taking it one day at a time, grateful for every small win."),
+    ("SteadySteps", 0, "sky", "Heart-health journey — walking a little further each week."),
+    ("GraceWalker", 1, "rose", "Finding grace in the slow days. Breathing easier now."),
+    ("QuietStrength", 2, "violet", "Learning to be gentle with myself through the headaches."),
+    ("HopeAnchor", 3, "emerald", "Twelve years with diabetes and still hopeful."),
+    ("GentleRiver", 4, "teal", "Recovering slowly and cheering everyone else on."),
+]
+
+# (post_type, lounge_slug or None, author_handle, title, body, days_ago, reported)
+COMMUNITY_POSTS_DATA = [
+    (
+        "lounge",
+        "recovery-rehab",
+        "SteadySteps",
+        "First full walk around the block!",
+        "After weeks of short walks, I made it all the way around the block today without stopping. Tired legs, full heart.",
+        4,
+        False,
+    ),
+    (
+        "lounge",
+        "recovery-rehab",
+        "GentleRiver",
+        "Physio milestone: stairs, unaided",
+        "Took the stairs at home today without holding the rail. A small thing to most people, enormous to me.",
+        2,
+        False,
+    ),
+    (
+        "lounge",
+        "chronic-care-warriors",
+        "HopeAnchor",
+        "Hello from a fellow traveller",
+        "New here. Twelve years managing type 2 and some days still feel like day one. Glad to find a place like this.",
+        6,
+        False,
+    ),
+    (
+        "lounge",
+        "chronic-care-warriors",
+        "QuietStrength",
+        "Any gentle movement ideas?",
+        "Looking for something low-impact for the days my head is pounding. What helps you on the hard days?",
+        3,
+        False,
+    ),
+    (
+        "lounge",
+        "post-surgery-support",
+        "GraceWalker",
+        "Two weeks post-op and smiling",
+        "The swelling is finally down and I slept through the night for the first time since surgery. Thank you all for the encouragement.",
+        5,
+        False,
+    ),
+    (
+        "lounge",
+        "post-surgery-support",
+        "SteadySteps",
+        "Recovering can be lonely",
+        "Grateful for this lounge. The quiet evenings at home are the toughest part. How do you keep your spirits up?",
+        1,
+        False,
+    ),
+    (
+        "lounge",
+        "daily-encouragement",
+        "BrightPath",
+        "A gentle reminder for today",
+        "You are more than your diagnosis. Be as kind to yourself as you would be to a dear friend.",
+        0,
+        False,
+    ),
+    (
+        "lounge",
+        "daily-encouragement",
+        "HopeAnchor",
+        "Small wins count",
+        "Drank enough water and took my meds on time today. That counts. Encouraging anyone who needed to hear it.",
+        2,
+        False,
+    ),
+    (
+        "hope_milestone",
+        None,
+        "BrightPath",
+        "Completed round 3",
+        "Finished the third round of treatment today. I rang the little bell quietly and cried happy tears in the car.",
+        1,
+        False,
+    ),
+    (
+        "hope_milestone",
+        None,
+        "SteadySteps",
+        "Walked 10 minutes today",
+        "Ten whole minutes on the treadmill \u2014 a month ago that felt impossible. Progress, not perfection.",
+        3,
+        False,
+    ),
+    (
+        "hope_milestone",
+        None,
+        "GraceWalker",
+        "First full night's sleep",
+        "Slept eight hours straight for the first time in months. I feel human again.",
+        2,
+        False,
+    ),
+    (
+        "hope_milestone",
+        None,
+        "QuietStrength",
+        "Headache-free for a week",
+        "Seven days without a migraine. I went for a walk in the sunshine just because I could.",
+        4,
+        False,
+    ),
+    (
+        "hope_milestone",
+        None,
+        "GentleRiver",
+        "Back to the garden",
+        "Knelt down and planted herbs this morning. Slow and steady, but I was out there in the sun.",
+        5,
+        False,
+    ),
+    (
+        "hope_milestone",
+        None,
+        "HopeAnchor",
+        "A1c down again",
+        "My latest results are the best they have been in years. The small daily choices really do add up.",
+        6,
+        False,
+    ),
+]
+
+# (post_index, author_handle, body, hours_after_post)
+POST_REPLIES_DATA = [
+    (0, "GraceWalker", "This made my morning. Congratulations \u2014 enjoy every step of that block!", 6),
+    (0, "QuietStrength", "So proud of you. Gentle progress is still progress.", 10),
+    (2, "BrightPath", "Welcome! You are among friends here. Day one or day three thousand, we are glad you came.", 8),
+    (3, "HopeAnchor", "Warm water and slow stretching helps me. Also, sometimes rest *is* the movement. Be gentle with yourself.", 5),
+    (4, "BrightPath", "Sleep is everything. So happy for you \u2014 keep resting and healing.", 4),
+    (5, "GentleRiver", "Evenings are the hardest for me too. I call a friend or put on a comfort show. You are not alone.", 3),
+]
+
+# (post_index, handle, reaction_type)
+POST_REACTIONS_DATA = [
+    (0, "BrightPath", "celebrating"),
+    (0, "GraceWalker", "strength"),
+    (0, "QuietStrength", "celebrating"),
+    (1, "BrightPath", "celebrating"),
+    (2, "GraceWalker", "strength"),
+    (3, "HopeAnchor", "strength"),
+    (3, "BrightPath", "praying"),
+    (4, "SteadySteps", "celebrating"),
+    (4, "QuietStrength", "praying"),
+    (5, "GraceWalker", "praying"),
+    (6, "GraceWalker", "strength"),
+    (6, "HopeAnchor", "strength"),
+    (8, "GraceWalker", "celebrating"),
+    (8, "SteadySteps", "celebrating"),
+    (8, "HopeAnchor", "praying"),
+    (9, "BrightPath", "celebrating"),
+    (9, "GraceWalker", "strength"),
+    (10, "QuietStrength", "celebrating"),
+    (11, "HopeAnchor", "celebrating"),
+    (12, "GraceWalker", "strength"),
+    (13, "BrightPath", "celebrating"),
 ]
 
 
@@ -680,6 +902,106 @@ def seed(force: bool = False) -> None:
             prayer_count += 1
         db.commit()
 
+        # ------------------------------------------------------------------ #
+        # Patient Community Platform (Stage 1)
+        # ------------------------------------------------------------------ #
+        lounges = {}
+        for slug, name, description, category, icon in LOUNGES_DATA:
+            lounge = Lounge(
+                slug=slug,
+                name=name,
+                description=description,
+                category=category,
+                icon=icon,
+            )
+            db.add(lounge)
+            lounges[slug] = lounge
+        db.commit()
+        for lounge in lounges.values():
+            db.refresh(lounge)
+
+        # Pseudonymous community profiles for the seeded patients (all opted in
+        # so the community feels alive the moment the portal is opened).
+        profiles = {}
+        for handle, patient_index, avatar_color, bio in COMMUNITY_PROFILES_DATA:
+            profile = CommunityProfile(
+                patient_id=patients[patient_index].id,
+                display_handle=handle,
+                avatar_color=avatar_color,
+                bio=bio,
+                opted_in=True,
+                accepted_guidelines_at=now,
+            )
+            db.add(profile)
+            profiles[handle] = profile
+        db.commit()
+        for profile in profiles.values():
+            db.refresh(profile)
+
+        handle_to_patient = {
+            handle: patients[patient_index]
+            for handle, patient_index, _color, _bio in COMMUNITY_PROFILES_DATA
+        }
+
+        # Starter lounge posts + Hope Wall milestones.
+        posts = []
+        for index, (
+            post_type,
+            lounge_slug,
+            author_handle,
+            title,
+            body,
+            days_ago,
+            reported,
+        ) in enumerate(COMMUNITY_POSTS_DATA):
+            post = CommunityPost(
+                lounge_id=lounges[lounge_slug].id if lounge_slug else None,
+                author_patient_id=handle_to_patient[author_handle].id,
+                post_type=post_type,
+                title=title,
+                body=body,
+                is_reported=reported,
+                is_hidden=False,
+                created_at=now - timedelta(days=days_ago, hours=index),
+            )
+            db.add(post)
+            posts.append(post)
+        db.commit()
+        for post in posts:
+            db.refresh(post)
+
+        # Threaded replies.
+        reply_count = 0
+        for post_index, author_handle, body, hours_after in POST_REPLIES_DATA:
+            db.add(
+                PostReply(
+                    post_id=posts[post_index].id,
+                    author_patient_id=handle_to_patient[author_handle].id,
+                    body=body,
+                    created_at=posts[post_index].created_at
+                    + timedelta(hours=hours_after),
+                )
+            )
+            reply_count += 1
+
+        # Empathy reactions (unique per post + patient + reaction type).
+        reaction_count = 0
+        seen_reactions = set()
+        for post_index, handle, reaction_type in POST_REACTIONS_DATA:
+            key = (posts[post_index].id, handle_to_patient[handle].id, reaction_type)
+            if key in seen_reactions:
+                continue
+            seen_reactions.add(key)
+            db.add(
+                PostReaction(
+                    post_id=posts[post_index].id,
+                    patient_id=handle_to_patient[handle].id,
+                    reaction_type=reaction_type,
+                )
+            )
+            reaction_count += 1
+        db.commit()
+
         print("Seed complete.")
         print(f"  Users:        {len(DEMO_USERS) + 1} (all password {DEFAULT_PASSWORD!r})")
         for full_name, email, role in DEMO_USERS:
@@ -699,6 +1021,12 @@ def seed(force: bool = False) -> None:
         print(f"  Invoices:     {invoice_count} ({sum(1 for i in invoices_spec if i[3] == 'unpaid')} unpaid, {payment_count} paid)")
         print(f"  Scriptures:   {len(SCRIPTURES_DATA)} across healing/peace/strength/hope/gratitude")
         print(f"  Prayers:      {prayer_count} requests ({sum(1 for r in PRAYER_REQUESTS_DATA if r[3] == 'prayed_for')} prayed for)")
+        print(
+            f"  Community:    {len(LOUNGES_DATA)} lounges, "
+            f"{len(COMMUNITY_PROFILES_DATA)} profiles, {len(COMMUNITY_POSTS_DATA)} posts "
+            f"({sum(1 for p in COMMUNITY_POSTS_DATA if p[0] == 'hope_milestone')} Hope Wall), "
+            f"{reply_count} replies, {reaction_count} reactions"
+        )
     finally:
         db.close()
 
