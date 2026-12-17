@@ -128,3 +128,17 @@ export function Alert({ tone = 'red', children }) {
     </div>
   )
 }
+
+/**
+ * Wraps Protected Health Information (patient names, MRNs, emails, billing
+ * amounts, …) so the global "Privacy Mode" can blur it on shared workstations.
+ * The blur is a single CSS rule keyed off `<html class="privacy-mode">`, so any
+ * `data-phi` element is redacted no matter where it renders.
+ */
+export function Phi({ children, className = '' }) {
+  return (
+    <span data-phi="" className={className}>
+      {children}
+    </span>
+  )
+}

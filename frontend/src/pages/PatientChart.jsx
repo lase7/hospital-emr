@@ -14,6 +14,7 @@ import {
   Plus,
   ShieldCheck,
   Stethoscope,
+  TrendingUp,
   User,
 } from 'lucide-react'
 import api, { getErrorMessage } from '../api/client'
@@ -21,8 +22,11 @@ import { Alert, Badge, Card, CardHeader, EmptyState, FullPageLoader, StatusBadge
 import NewEncounterForm from '../components/NewEncounterForm'
 import VitalsForm from '../components/VitalsForm'
 import PrescriptionForm from '../components/PrescriptionForm'
+import VitalTrendChart from '../components/VitalTrendChart'
+import { VitalFlagList, VitalReadingBadge, VitalSeverityBadge } from '../components/VitalSafetyBadge'
 import { useAuth } from '../context/AuthContext'
 import { can } from '../lib/roles'
+import { metricSeverity, recordSeverity, severityForField } from '../lib/vitals'
 import { calculateAge, formatDate, formatDateTime, hasAllergies, initials, patientName } from '../lib/format'
 
 function DemographicItem({ icon: Icon, label, value }) {
@@ -41,32 +45,26 @@ function DemographicItem({ icon: Icon, label, value }) {
   )
 }
 
-function VitalStat({ label, value, unit, tone = 'slate' }) {
+function VitalStat({ label, value, unit, severity = 'normal' }) {
   const tones = {
-    slate: 'text-slate-800',
-    red: 'text-rose-600',
-    green: 'text-emerald-600',
-    brand: 'text-brand-700',
+    normal: 'text-slate-800',
+    warning: 'text-amber-600',
+    critical: 'text-rose-600',
   }
   return (
     <div className="rounded-lg bg-slate-50 px-3 py-2 text-center">
       <p className="text-[10px] font-medium uppercase tracking-wide text-slate-400">{label}</p>
-      <p className={`text-sm font-semibold ${tones[tone]}`}>
+      <p className={`text-sm font-semibold ${tones[severity] ?? tones.normal}`}>
         {value ?? '—'}
         {value != null && unit ? (
           <span className="ml-0.5 text-[10px] font-normal text-slate-400">{unit}</span>
         ) : null}
       </p>
+      <div className="mt-1 flex justify-center">
+        <VitalSeverityBadge severity={severity} className="!px-1.5 !py-0 !text-[10px]" />
+      </div>
     </div>
   )
-}
-
-function vitalsTone(type, value) {
-  if (value == null) return 'slate'
-  if (type === 'spo2') return value < 95 ? 'red' : 'green'
-  if (type === 'hr') return value > 100 || value < 60 ? 'red' : 'slate'
-  if (type === 'bp') return value >= 140 ? 'red' : 'slate'
-  return 'slate'
 }
 
 export default function PatientChart() {
@@ -332,35 +330,65 @@ export default function PatientChart() {
               icon={Activity}
               title="Latest vitals"
               subtitle={latestVitals ? formatDateTime(latestVitals.recorded_at) : 'No data'}
+              action={latestVitals ? <VitalReadingBadge reading={latestVitals} /> : null}
             />
             <div className="px-5 py-4">
               {latestVitals ? (
-                <div className="grid grid-cols-2 gap-2">
-                  <VitalStat
-                    label="Blood pressure"
-                    value={`${latestVitals.bp_systolic ?? '—'}/${latestVitals.bp_diastolic ?? '—'}`}
-                    unit="mmHg"
-                    tone={vitalsTone('bp', latestVitals.bp_systolic)}
-                  />
-                  <VitalStat
-                    label="Heart rate"
-                    value={latestVitals.heart_rate}
-                    unit="bpm"
-                    tone={vitalsTone('hr', latestVitals.heart_rate)}
-                  />
-                  <VitalStat label="Temperature" value={latestVitals.temp_c} unit="°C" />
-                  <VitalStat
-                    label="SpO₂"
-                    value={latestVitals.spo2}
-                    unit="%"
-                    tone={vitalsTone('spo2', latestVitals.spo2)}
-                  />
-                </div>
+                <>
+                  <div className="grid grid-cols-2 gap-2">
+                    <VitalStat
+                      label="Blood pressure"
+                      value={`${latestVitals.bp_systolic ?? '—'}/${latestVitals.bp_diastolic ?? '—'}`}
+                      unit="mmHg"
+                      severity={metricSeverity(latestVitals, ['bp_systolic', 'bp_diastolic'])}
+                    />
+                    <VitalStat
+                      label="Heart rate"
+                      value={latestVitals.heart_rate}
+                      unit="bpm"
+                      severity={severityForField(latestVitals, 'heart_rate') ?? 'normal'}
+                    />
+                    <VitalStat
+                      label="Temperature"
+                      value={latestVitals.temp_c}
+                      unit="°C"
+                      severity={severityForField(latestVitals, 'temp_c') ?? 'normal'}
+                    />
+                    <VitalStat
+                      label="SpO₂"
+                      value={latestVitals.spo2}
+                      unit="%"
+                      severity={severityForField(latestVitals, 'spo2') ?? 'normal'}
+                    />
+                  </div>
+                  {latestVitals.flags?.length ? (
+                    <div
+                      className={`mt-3 rounded-lg border px-3 py-2 ${
+                        recordSeverity(latestVitals) === 'critical'
+                          ? 'border-rose-200 bg-rose-50/60'
+                          : 'border-amber-200 bg-amber-50/60'
+                      }`}
+                    >
+                      <VitalFlagList reading={latestVitals} />
+                    </div>
+                  ) : null}
+                </>
               ) : (
                 <p className="py-6 text-center text-sm text-slate-400">
                   No vitals recorded yet.
                 </p>
               )}
+            </div>
+          </Card>
+
+          <Card>
+            <CardHeader
+              icon={TrendingUp}
+              title="Vitals trend"
+              subtitle={`${vitalsHistory.length} reading${vitalsHistory.length === 1 ? '' : 's'} over time`}
+            />
+            <div className="px-2 py-4 sm:px-4">
+              <VitalTrendChart vitals={vitalsHistory} />
             </div>
           </Card>
 
@@ -383,6 +411,7 @@ export default function PatientChart() {
                       <th className="px-3 py-2 font-semibold">BP</th>
                       <th className="px-3 py-2 font-semibold">HR</th>
                       <th className="px-3 py-2 font-semibold">SpO₂</th>
+                      <th className="px-3 py-2 font-semibold">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-50">
@@ -396,6 +425,9 @@ export default function PatientChart() {
                         </td>
                         <td className="px-3 py-2">{record.heart_rate ?? '—'}</td>
                         <td className="px-3 py-2">{record.spo2 ?? '—'}</td>
+                        <td className="px-3 py-2">
+                          <VitalReadingBadge reading={record} />
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -423,6 +455,7 @@ export default function PatientChart() {
         open={Boolean(rxModalEncounter)}
         onClose={() => setRxModalEncounter(null)}
         encounterId={rxModalEncounter?.id}
+        patientAllergies={patient?.allergies}
         onCreated={loadChart}
       />
     </div>

@@ -44,6 +44,13 @@ ALL_ROLES = (
 PHARMACY_ROLES = ("super_admin", "admin", "pharmacist")
 LAB_TECH_ROLES = ("super_admin", "admin", "lab_tech")
 STORE_ROLES = ("super_admin", "admin", "storekeeper")
+# Staff who may raise and read hospital invoices (billing desk).
+BILLING_ROLES = ("super_admin", "admin", "doctor", "nurse", "pharmacist")
+# Settling an invoice from a cash/offline payment is an admin-only privilege.
+BILLING_SETTLE_ROLES = SUPER_ADMIN_ROLES
+# Scriptural-healing chaplaincy desk: super admins and the clinical care team
+# may review prayer requests and mark them as prayed for.
+CHAPLAINCY_ROLES = ("super_admin", "admin", "doctor", "nurse")
 
 
 # --------------------------------------------------------------------------- #

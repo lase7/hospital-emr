@@ -47,6 +47,9 @@ export const PERMISSIONS = {
   viewInventory: ['super_admin', 'admin', 'storekeeper', 'pharmacist', 'doctor', 'nurse'],
   manageInventory: ['super_admin', 'admin', 'storekeeper'],
   manageUsers: ['super_admin', 'admin'],
+  // Staff billing desk: raise/read invoices, settle cash payments.
+  viewBilling: ['super_admin', 'admin', 'doctor', 'nurse', 'pharmacist'],
+  markInvoicePaid: ['super_admin', 'admin'],
   // Patient portal (self-service). Only the `patient` role holds these.
   viewPatientPortal: ['patient'],
   viewStaffDashboard: [

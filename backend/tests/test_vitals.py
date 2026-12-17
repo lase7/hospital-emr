@@ -93,3 +93,46 @@ def test_delete_vitals(client, auth_headers, encounter):
     assert response.status_code == 204
     assert client.get(f"/vitals/{created['id']}", headers=auth_headers).status_code == 404
 
+
+# --------------------------------------------------------------------------- #
+# Clinical decision support: flags on every serialised reading
+# --------------------------------------------------------------------------- #
+def test_normal_vitals_have_no_flags(client, auth_headers, encounter):
+    body = client.post(
+        "/vitals/", json=_payload(encounter["id"]), headers=auth_headers
+    ).json()
+    assert body["flags"] == []
+
+
+def test_abnormal_vitals_return_flags(client, auth_headers, encounter):
+    body = client.post(
+        "/vitals/",
+        json=_payload(encounter["id"], spo2=90, bp_systolic=150),
+        headers=auth_headers,
+    ).json()
+    flags = body["flags"]
+    assert len(flags) == 2
+    by_field = {flag["field"]: flag for flag in flags}
+    assert by_field["spo2"]["severity"] == "warning"
+    assert by_field["bp_systolic"]["severity"] == "warning"
+    # Fields the UI needs to render a badge are present.
+    assert {"metric", "label", "message", "value"} <= set(by_field["spo2"])
+
+
+def test_critical_vitals_are_flagged_critical(client, auth_headers, encounter):
+    body = client.post(
+        "/vitals/", json=_payload(encounter["id"], spo2=85), headers=auth_headers
+    ).json()
+    assert body["flags"][0]["severity"] == "critical"
+
+
+def test_portal_vitals_include_flags(client, portal_setup):
+    # The seeded portal chart records normal vitals; assert the field is present
+    # so the patient UI can rely on it.
+    response = client.get("/portal/vitals", headers=portal_setup["headers_a"])
+    assert response.status_code == 200
+    assert response.json()
+    for record in response.json():
+        assert "flags" in record
+
+

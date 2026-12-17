@@ -1,4 +1,4 @@
-"""SQLAlchemy ORM models for the Hospital EMR (Phase 3)."""
+"""SQLAlchemy ORM models for the Hospital EMR (Phase 4)."""
 from datetime import datetime, timezone
 
 from sqlalchemy import (
@@ -14,6 +14,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import relationship
 
+from clinical_safety import evaluate_vitals
 from database import Base
 
 
@@ -66,6 +67,11 @@ class Patient(Base):
     )
     appointments = relationship(
         "Appointment",
+        back_populates="patient",
+        cascade="all, delete-orphan",
+    )
+    invoices = relationship(
+        "Invoice",
         back_populates="patient",
         cascade="all, delete-orphan",
     )
@@ -122,6 +128,15 @@ class Vitals(Base):
     recorded_at = Column(DateTime, default=utcnow, nullable=False)
 
     encounter = relationship("Encounter", back_populates="vitals")
+
+    @property
+    def flags(self):
+        """Clinical-safety flags (``warning`` / ``critical``) for this reading.
+
+        Exposed on every serialised vitals record so the UI can colour-code
+        abnormal measurements without re-implementing the clinical rules.
+        """
+        return evaluate_vitals(self)
 
     def __repr__(self) -> str:  # pragma: no cover - debug helper
         return f"<Vitals id={self.id} encounter_id={self.encounter_id}>"
@@ -252,3 +267,135 @@ class Appointment(Base):
 
     def __repr__(self) -> str:  # pragma: no cover - debug helper
         return f"<Appointment id={self.id} patient_id={self.patient_id} status={self.status!r}>"
+
+
+class Invoice(Base):
+    """A billable charge raised against a patient (Phase 4 billing)."""
+
+    __tablename__ = "invoices"
+
+    id = Column(Integer, primary_key=True, index=True)
+    patient_id = Column(Integer, ForeignKey("patients.id"), nullable=False, index=True)
+    description = Column(String, nullable=False)
+    amount = Column(Float, nullable=False)
+    currency = Column(String, nullable=False, default="NGN")
+    # status in {"unpaid", "paid"}
+    status = Column(String, nullable=False, default="unpaid")
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    paid_at = Column(DateTime, nullable=True)
+
+    patient = relationship("Patient", back_populates="invoices")
+    payments = relationship(
+        "Payment",
+        back_populates="invoice",
+        cascade="all, delete-orphan",
+    )
+
+    @property
+    def patient_name(self):
+        if self.patient is None:
+            return None
+        return f"{self.patient.first_name} {self.patient.last_name}"
+
+    @property
+    def patient_mrn(self):
+        return self.patient.mrn if self.patient is not None else None
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return (
+            f"<Invoice id={self.id} patient_id={self.patient_id} "
+            f"amount={self.amount} status={self.status!r}>"
+        )
+
+
+class Payment(Base):
+    """A payment attempt against an invoice via an external gateway."""
+
+    __tablename__ = "payments"
+
+    id = Column(Integer, primary_key=True, index=True)
+    invoice_id = Column(Integer, ForeignKey("invoices.id"), nullable=False, index=True)
+    # gateway currently always "flutterwave" (kept open for future providers).
+    gateway = Column(String, nullable=False, default="flutterwave")
+    # Our own unique reference sent to (and echoed by) the gateway.
+    tx_ref = Column(String, unique=True, index=True, nullable=False)
+    # The gateway's own transaction id, populated once it is known.
+    flutterwave_tx_id = Column(String, nullable=True)
+    amount = Column(Float, nullable=False)
+    currency = Column(String, nullable=False, default="NGN")
+    # status in {"pending", "successful", "failed"}
+    status = Column(String, nullable=False, default="pending")
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+    invoice = relationship("Invoice", back_populates="payments")
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return (
+            f"<Payment id={self.id} tx_ref={self.tx_ref!r} "
+            f"status={self.status!r}>"
+        )
+
+
+class Scripture(Base):
+    """A curated verse for the patient "Scriptural Healing" module."""
+
+    __tablename__ = "scriptures"
+
+    id = Column(Integer, primary_key=True, index=True)
+    title = Column(String, nullable=False)
+    reference = Column(String, nullable=False)
+    text = Column(Text, nullable=False)
+    # category in {"healing", "peace", "strength", "hope", "gratitude"}
+    category = Column(String, nullable=False, index=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return (
+            f"<Scripture id={self.id} reference={self.reference!r} "
+            f"category={self.category!r}>"
+        )
+
+
+class PrayerRequest(Base):
+    """A patient-submitted prayer / chaplaincy-support request.
+
+    Requests may be anonymous (``is_anonymous``): staff can still review and
+    pray over them, but the patient's identity is withheld from every
+    staff-facing serialisation.
+    """
+
+    __tablename__ = "prayer_requests"
+
+    id = Column(Integer, primary_key=True, index=True)
+    patient_id = Column(Integer, ForeignKey("patients.id"), nullable=False, index=True)
+    request_text = Column(Text, nullable=False)
+    is_anonymous = Column(Boolean, nullable=False, default=False)
+    # status in {"pending", "prayed_for"}
+    status = Column(String, nullable=False, default="pending")
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    # Populated when a chaplain/staff member marks the request as prayed for.
+    prayed_at = Column(DateTime, nullable=True)
+    prayed_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+
+    patient = relationship("Patient")
+
+    @property
+    def patient_name(self):
+        """Patient's full name, or ``None`` for anonymous requests."""
+        if self.is_anonymous or self.patient is None:
+            return None
+        return f"{self.patient.first_name} {self.patient.last_name}"
+
+    @property
+    def patient_mrn(self):
+        """Patient's MRN, or ``None`` for anonymous requests."""
+        if self.is_anonymous or self.patient is None:
+            return None
+        return self.patient.mrn
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return (
+            f"<PrayerRequest id={self.id} status={self.status!r} "
+            f"anonymous={self.is_anonymous}>"
+        )

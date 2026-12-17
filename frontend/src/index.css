@@ -84,3 +84,20 @@ body {
 .animate-scale-in {
   animation: emr-scale-in 0.18s ease-out both;
 }
+
+/*
+ * Privacy Mode (shared workstations). Any element tagged with `data-phi`
+ * (patient names, MRNs, emails, billing amounts) is blurred whenever
+ * <html> carries the `privacy-mode` class — a single, app-wide rule so PHI
+ * can be hidden with one click from the top bar.
+ */
+[data-phi] {
+  transition: filter 0.18s ease;
+}
+
+.privacy-mode [data-phi] {
+  filter: blur(5px);
+  cursor: default;
+  user-select: none;
+  -webkit-user-select: none;
+}

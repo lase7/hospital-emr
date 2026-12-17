@@ -17,9 +17,13 @@ Default logins created (all with password ``password123``):
 
 The ``patient@hospital.local`` login is additionally linked to its own Patient
 chart (MRN-100006, Jordan Blake) with sample encounters, vitals, lab results,
-prescriptions and appointments so the patient portal has data to display. A
-secondary physician login, ``doctor2@hospital.local``, is also created so the
-patient booking flow has more than one doctor to choose from.
+prescriptions, appointments and billing invoices so the patient portal has data
+to display. A secondary physician login, ``doctor2@hospital.local``, is also
+created so the patient booking flow has more than one doctor to choose from.
+
+Finally, a curated library of 12 healing and comfort scriptures is seeded for
+the Scriptural Healing (spiritual care) module, along with a few sample prayer
+requests (including an anonymous one) tied to the portal patient.
 """
 import argparse
 from datetime import date, timedelta
@@ -30,9 +34,13 @@ from models import (
     Appointment,
     Encounter,
     InventoryItem,
+    Invoice,
     LabOrder,
     Patient,
+    Payment,
+    PrayerRequest,
     Prescription,
+    Scripture,
     User,
     Vitals,
     utcnow,
@@ -66,6 +74,122 @@ INVENTORY_DATA = [
     ("Face Mask N95", "SUP-MASK-N95", "Supplies", 15, 100, 0.60),
 ]
 
+# Curated "Scriptural Healing" verses for the patient portal, spread across the
+# five categories (healing / peace / strength / hope / gratitude).
+SCRIPTURES_DATA = [
+    # (title, reference, text, category)
+    (
+        "By His Wounds",
+        "Isaiah 53:5",
+        "But he was pierced for our transgressions, he was crushed for our "
+        "iniquities; the punishment that brought us peace was on him, and by "
+        "his wounds we are healed.",
+        "healing",
+    ),
+    (
+        "He Heals the Brokenhearted",
+        "Psalm 147:3",
+        "He heals the brokenhearted and binds up their wounds.",
+        "healing",
+    ),
+    (
+        "Forget Not His Benefits",
+        "Psalm 103:2-3",
+        "Praise the Lord, my soul, and forget not all his benefits \u2014 who "
+        "forgives all your sins and heals all your diseases.",
+        "healing",
+    ),
+    (
+        "Peace Beyond Understanding",
+        "Philippians 4:6-7",
+        "Do not be anxious about anything, but in every situation, by prayer and "
+        "petition, with thanksgiving, present your requests to God. And the peace "
+        "of God, which transcends all understanding, will guard your hearts and "
+        "your minds in Christ Jesus.",
+        "peace",
+    ),
+    (
+        "Come to Me and Rest",
+        "Matthew 11:28",
+        "Come to me, all you who are weary and burdened, and I will give you rest.",
+        "peace",
+    ),
+    (
+        "My Peace I Give You",
+        "John 14:27",
+        "Peace I leave with you; my peace I give you. I do not give to you as the "
+        "world gives. Do not let your hearts be troubled and do not be afraid.",
+        "peace",
+    ),
+    (
+        "I Can Do All Things",
+        "Philippians 4:13",
+        "I can do all this through him who gives me strength.",
+        "strength",
+    ),
+    (
+        "Renewed Strength",
+        "Isaiah 40:31",
+        "But those who hope in the Lord will renew their strength. They will soar "
+        "on wings like eagles; they will run and not grow weary, they will walk "
+        "and not be faint.",
+        "strength",
+    ),
+    (
+        "Plans to Give You Hope",
+        "Jeremiah 29:11",
+        "\u201cFor I know the plans I have for you,\u201d declares the Lord, "
+        "\u201cplans to prosper you and not to harm you, plans to give you hope "
+        "and a future.\u201d",
+        "hope",
+    ),
+    (
+        "Hope Does Not Disappoint",
+        "Romans 5:5",
+        "And hope does not put us to shame, because God\u2019s love has been "
+        "poured out into our hearts through the Holy Spirit, who has been given "
+        "to us.",
+        "hope",
+    ),
+    (
+        "Give Thanks in All Circumstances",
+        "1 Thessalonians 5:18",
+        "Give thanks in all circumstances; for this is God\u2019s will for you "
+        "in Christ Jesus.",
+        "gratitude",
+    ),
+    (
+        "Every Good and Perfect Gift",
+        "James 1:17",
+        "Every good and perfect gift is from above, coming down from the Father "
+        "of the heavenly lights, who does not change like shifting shadows.",
+        "gratitude",
+    ),
+]
+
+# A few sample prayer requests so the patient portal page has content to show.
+# (patient, request_text, is_anonymous, status)
+PRAYER_REQUESTS_DATA = [
+    (
+        "portal",
+        "Please pray for relief from my recurring migraines and for peaceful rest.",
+        False,
+        "pending",
+    ),
+    (
+        "portal",
+        "Praying for strength and comfort as I await my MRI results.",
+        True,
+        "prayed_for",
+    ),
+    (
+        "asha",
+        "Thank you for the care team \u2014 praying for a full recovery.",
+        False,
+        "pending",
+    ),
+]
+
 
 def _reset_schema() -> None:
     """Drop and recreate every table so the schema matches the models."""
@@ -75,7 +199,7 @@ def _reset_schema() -> None:
 
 def seed(force: bool = False) -> None:
     if force:
-        # Rebuild the schema first so new Phase 3 tables/columns exist before
+        # Rebuild the schema first so new Phase 4 tables/columns exist before
         # any ORM query runs against the (possibly stale) database file.
         _reset_schema()
 
@@ -161,7 +285,7 @@ def seed(force: bool = False) -> None:
                 gender="male",
                 phone="+1-202-555-0143",
                 blood_group="O+",
-                allergies="Penicillin",
+                allergies="Penicillin, Sulfa",
             ),
             dict(
                 mrn="MRN-100002",
@@ -396,6 +520,47 @@ def seed(force: bool = False) -> None:
             db.commit()
 
         # ------------------------------------------------------------------ #
+        # Rich vitals history for the portal patient (trend charts).
+        #
+        # The patient-portal account (Jordan Blake) gets a dense, timestamped
+        # series of readings — including deliberately abnormal ones — so the
+        # BP / heart-rate / SpO2 trend chart and the clinical-safety badges
+        # have meaningful history to display.
+        # ------------------------------------------------------------------ #
+        portal_encounters = (
+            db.query(Encounter)
+            .filter(Encounter.patient_id == patients[5].id)
+            .order_by(Encounter.visit_date)
+            .all()
+        )
+        trend_encounter = portal_encounters[-1]
+        # (days_ago, systolic, diastolic, heart_rate, temp_c, spo2)
+        vitals_trend = [
+            (150, 134, 86, 78, 36.6, 98),
+            (120, 138, 88, 82, 36.7, 97),
+            (95, 142, 90, 84, 36.5, 97),
+            (60, 136, 85, 80, 36.8, 98),
+            (45, 130, 82, 74, 36.6, 99),
+            (30, 148, 94, 88, 37.9, 96),
+            (21, 140, 89, 79, 36.7, 98),
+            (14, 128, 80, 72, 36.6, 99),
+            (7, 126, 78, 70, 36.5, 99),
+        ]
+        for days_ago, sys, dia, hr, temp, spo2 in vitals_trend:
+            db.add(
+                Vitals(
+                    encounter_id=trend_encounter.id,
+                    recorded_at=now - timedelta(days=days_ago),
+                    bp_systolic=sys,
+                    bp_diastolic=dia,
+                    heart_rate=hr,
+                    temp_c=temp,
+                    spo2=spo2,
+                )
+            )
+        db.commit()
+
+        # ------------------------------------------------------------------ #
         # Appointments (upcoming, past and cancelled)
         # ------------------------------------------------------------------ #
         appointments_spec = [
@@ -421,6 +586,100 @@ def seed(force: bool = False) -> None:
             )
         db.commit()
 
+        # ------------------------------------------------------------------ #
+        # Invoices & payments (Phase 4 billing)
+        #
+        # A mix of paid and unpaid NGN invoices — the patient-portal account
+        # (Jordan Blake) carries several so the Billing page has data. Settled
+        # invoices get a matching successful Flutterwave payment row.
+        # ------------------------------------------------------------------ #
+        invoices_spec = [
+            # (patient, description, amount, status, created_days_ago, paid_days_ago)
+            (patients[5], "General outpatient consultation", 15000.00, "unpaid", 5, None),
+            (patients[5], "Complete Blood Count (CBC)", 7500.00, "unpaid", 3, None),
+            (patients[5], "Brain MRI (with contrast)", 120000.00, "unpaid", 12, None),
+            (patients[5], "Neurology consultation", 20000.00, "paid", 20, 18),
+            (patients[5], "Lipid panel", 9500.00, "paid", 22, 21),
+            (patients[0], "Cardiology review + ECG", 35000.00, "unpaid", 1, None),
+            (patients[1], "Chest X-Ray", 18000.00, "paid", 6, 5),
+        ]
+
+        invoice_count = 0
+        payment_count = 0
+        for index, (
+            patient,
+            description,
+            amount,
+            inv_status,
+            created_days_ago,
+            paid_days_ago,
+        ) in enumerate(invoices_spec):
+            created_at = now - timedelta(days=created_days_ago)
+            is_paid = inv_status == "paid"
+            invoice = Invoice(
+                patient_id=patient.id,
+                description=description,
+                amount=amount,
+                currency="NGN",
+                status=inv_status,
+                created_at=created_at,
+                paid_at=(now - timedelta(days=paid_days_ago))
+                if is_paid and paid_days_ago is not None
+                else None,
+            )
+            db.add(invoice)
+            db.commit()
+            db.refresh(invoice)
+            invoice_count += 1
+
+            if is_paid:
+                db.add(
+                    Payment(
+                        invoice_id=invoice.id,
+                        gateway="flutterwave",
+                        tx_ref=f"EMR-{invoice.id}-seed{index:03d}",
+                        flutterwave_tx_id=f"SEED-{index:05d}",
+                        amount=amount,
+                        currency="NGN",
+                        status="successful",
+                        created_at=created_at,
+                        updated_at=invoice.paid_at or created_at,
+                    )
+                )
+                payment_count += 1
+            db.commit()
+
+        # ------------------------------------------------------------------ #
+        # Scriptural Healing: curated verses + sample prayer requests
+        # ------------------------------------------------------------------ #
+        for title, reference, text, category in SCRIPTURES_DATA:
+            db.add(
+                Scripture(
+                    title=title,
+                    reference=reference,
+                    text=text,
+                    category=category,
+                )
+            )
+        db.commit()
+
+        patient_lookup = {"portal": patients[5], "asha": patients[2]}
+        prayer_count = 0
+        for who, request_text, anonymous, pr_status in PRAYER_REQUESTS_DATA:
+            prayed_for = pr_status == "prayed_for"
+            db.add(
+                PrayerRequest(
+                    patient_id=patient_lookup[who].id,
+                    request_text=request_text,
+                    is_anonymous=anonymous,
+                    status=pr_status,
+                    prayed_at=now if prayed_for else None,
+                    prayed_by=users["nurse"].id if prayed_for else None,
+                )
+            )
+            prayer_count += 1
+        db.commit()
+
         print("Seed complete.")
         print(f"  Users:        {len(DEMO_USERS) + 1} (all password {DEFAULT_PASSWORD!r})")
         for full_name, email, role in DEMO_USERS:
@@ -430,9 +689,16 @@ def seed(force: bool = False) -> None:
         )
         print(f"  Patients:     {len(patients)}")
         print(f"  Encounters:   {len(encounters_spec)}")
+        print(
+            f"  Vitals:       {len(encounters_spec) + len(vitals_trend)} readings "
+            f"({len(vitals_trend)} for the portal patient's trend chart)"
+        )
         print(f"  Appointments: {len(appointments_spec)}")
         print(f"  Inventory:    {len(INVENTORY_DATA)} items ({sum(1 for i in inventory.values() if i.is_low_stock)} low stock)")
         print(f"  Lab orders:   {lab_order_count}")
+        print(f"  Invoices:     {invoice_count} ({sum(1 for i in invoices_spec if i[3] == 'unpaid')} unpaid, {payment_count} paid)")
+        print(f"  Scriptures:   {len(SCRIPTURES_DATA)} across healing/peace/strength/hope/gratitude")
+        print(f"  Prayers:      {prayer_count} requests ({sum(1 for r in PRAYER_REQUESTS_DATA if r[3] == 'prayed_for')} prayed for)")
     finally:
         db.close()
 

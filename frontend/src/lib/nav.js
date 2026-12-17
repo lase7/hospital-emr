@@ -1,10 +1,12 @@
 import {
+  BookHeart,
   CalendarClock,
   ClipboardList,
   FlaskConical,
   LayoutDashboard,
   Package,
   Pill,
+  Receipt,
   UserCog,
   UserRound,
   Users,
@@ -20,6 +22,8 @@ export const NAV_ITEMS = [
   { to: '/portal', label: 'Overview', icon: LayoutDashboard, end: true, group: 'portal', permission: 'viewPatientPortal' },
   { to: '/portal/appointments', label: 'Appointments', icon: CalendarClock, group: 'portal', permission: 'viewPatientPortal' },
   { to: '/portal/records', label: 'Medical Records', icon: ClipboardList, group: 'portal', permission: 'viewPatientPortal' },
+  { to: '/portal/scriptural', label: 'Scriptural Healing', icon: BookHeart, group: 'portal', permission: 'viewPatientPortal' },
+  { to: '/portal/billing', label: 'Billing', icon: Receipt, group: 'portal', permission: 'viewPatientPortal' },
   { to: '/portal/profile', label: 'My Profile', icon: UserRound, group: 'portal', permission: 'viewPatientPortal' },
   // Staff console.
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, end: true, group: 'clinical', permission: 'viewStaffDashboard' },
@@ -28,6 +32,7 @@ export const NAV_ITEMS = [
   { to: '/lab', label: 'Lab Queue', icon: FlaskConical, group: 'clinical', permission: 'viewLab' },
   { to: '/pharmacy', label: 'Pharmacy', icon: Pill, group: 'operations', permission: 'viewPharmacy' },
   { to: '/inventory', label: 'Inventory', icon: Package, group: 'operations', permission: 'viewInventory' },
+  { to: '/billing', label: 'Billing', icon: Receipt, group: 'operations', permission: 'viewBilling' },
   { to: '/users', label: 'User Management', icon: UserCog, group: 'operations', permission: 'manageUsers' },
 ]
 

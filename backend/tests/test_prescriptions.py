@@ -102,3 +102,86 @@ def test_delete_prescription(client, auth_headers, encounter):
     assert response.status_code == 204
     assert client.get(f"/prescriptions/{created['id']}", headers=auth_headers).status_code == 404
 
+
+# --------------------------------------------------------------------------- #
+# Clinical-safety guard: allergy conflicts block prescription creation
+# --------------------------------------------------------------------------- #
+def _set_allergies(client, auth_headers, patient, allergies):
+    """Record allergies on the patient so the safety guard can be exercised."""
+    response = client.put(
+        f"/patients/{patient['id']}",
+        json={"allergies": allergies},
+        headers=auth_headers,
+    )
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_allergy_conflict_blocks_prescription_with_409(
+    client, auth_headers, patient, encounter
+):
+    _set_allergies(client, auth_headers, patient, "Penicillin, Sulfa")
+
+    response = client.post(
+        "/prescriptions/",
+        json=_payload(encounter["id"], medication_name="Amoxicillin"),
+        headers=auth_headers,
+    )
+    assert response.status_code == 409, response.text
+
+    detail = response.json()["detail"]
+    assert detail["error"] == "allergy_conflict"
+    assert detail["conflict"]["medication"] == "Amoxicillin"
+    assert "Penicillin" in detail["conflict"]["allergy"]
+    assert detail["conflict"]["severity"] == "critical"
+    assert detail["message"]
+
+    # The blocked prescription must not have been persisted.
+    listing = client.get(
+        "/prescriptions/",
+        params={"encounter_id": encounter["id"]},
+        headers=auth_headers,
+    )
+    assert listing.json() == []
+
+
+def test_allergy_conflict_override_prescribes_anyway(
+    client, auth_headers, patient, encounter
+):
+    _set_allergies(client, auth_headers, patient, "Penicillin")
+
+    response = client.post(
+        "/prescriptions/",
+        json=_payload(
+            encounter["id"],
+            medication_name="Amoxicillin",
+            override_allergy_warning=True,
+        ),
+        headers=auth_headers,
+    )
+    assert response.status_code == 201, response.text
+    assert response.json()["medication_name"] == "Amoxicillin"
+
+
+def test_unrelated_medication_is_not_blocked(client, auth_headers, patient, encounter):
+    _set_allergies(client, auth_headers, patient, "Penicillin")
+
+    response = client.post(
+        "/prescriptions/",
+        json=_payload(encounter["id"], medication_name="Paracetamol"),
+        headers=auth_headers,
+    )
+    assert response.status_code == 201, response.text
+
+
+def test_no_recorded_allergy_allows_prescription(
+    client, auth_headers, patient, encounter
+):
+    # The default patient carries "None known", so nothing should be blocked.
+    response = client.post(
+        "/prescriptions/",
+        json=_payload(encounter["id"], medication_name="Amoxicillin"),
+        headers=auth_headers,
+    )
+    assert response.status_code == 201, response.text
+

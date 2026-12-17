@@ -24,6 +24,22 @@ export function formatDateTime(value) {
   })
 }
 
+/** Format a monetary amount, defaulting to Nigerian Naira. */
+export function formatCurrency(amount, currency = 'NGN') {
+  if (amount == null) return '—'
+  const value = Number(amount)
+  if (Number.isNaN(value)) return '—'
+  try {
+    return new Intl.NumberFormat(undefined, {
+      style: 'currency',
+      currency,
+      maximumFractionDigits: 2,
+    }).format(value)
+  } catch {
+    return `${currency} ${value.toFixed(2)}`
+  }
+}
+
 /** Whole-years age from an ISO date-of-birth string. */
 export function calculateAge(dob) {
   if (!dob) return null

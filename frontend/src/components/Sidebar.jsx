@@ -118,7 +118,7 @@ export default function Sidebar({ onNavigate, onClose, showClose = false }) {
         </div>
         <p className="flex items-center gap-1.5 px-3 text-[10px] text-slate-500">
           <Stethoscope className="h-3 w-3" />
-          Phase 3 &middot; v3.0.0
+          Phase 4 &middot; v4.0.0
         </p>
       </div>
     </div>

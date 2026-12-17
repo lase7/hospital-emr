@@ -1,9 +1,43 @@
 import { useEffect, useRef, useState } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { ChevronDown, LogOut, Menu, Shield, UserRound } from 'lucide-react'
+import { ChevronDown, Eye, EyeOff, LogOut, Menu, Search, Shield, UserRound } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
+import { PrivacyProvider, usePrivacy } from '../context/PrivacyContext'
 import { roleLabel } from '../lib/roles'
+import { commandShortcutLabel } from '../lib/platform'
+import { Phi } from './ui'
 import Sidebar from './Sidebar'
+import CommandPalette from './CommandPalette'
+
+/**
+ * One-click hide/show for Protected Health Information. Toggles the global
+ * `privacy-mode` class, which blurs every `data-phi` element in the app.
+ */
+function PrivacyToggle() {
+  const { privacyMode, togglePrivacy } = usePrivacy()
+  const Icon = privacyMode ? EyeOff : Eye
+  return (
+    <button
+      type="button"
+      onClick={togglePrivacy}
+      aria-pressed={privacyMode}
+      aria-label={privacyMode ? 'Disable privacy mode' : 'Enable privacy mode'}
+      title={
+        privacyMode
+          ? 'Privacy mode is on — click to reveal patient details'
+          : 'Privacy mode is off — click to hide patient details'
+      }
+      className={`inline-flex items-center gap-2 rounded-full border py-1.5 pl-2.5 pr-2.5 text-xs font-medium transition ${
+        privacyMode
+          ? 'border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100'
+          : 'border-slate-200 bg-white text-slate-500 hover:border-slate-300 hover:text-slate-700'
+      }`}
+    >
+      <Icon className="h-4 w-4" />
+      <span className="hidden sm:inline">{privacyMode ? 'Hidden' : 'Privacy'}</span>
+    </button>
+  )
+}
 
 function UserMenu() {
   const { user, logout } = useAuth()
@@ -60,7 +94,9 @@ function UserMenu() {
               <UserRound className="h-3.5 w-3.5 text-slate-400" />
               {user?.full_name}
             </p>
-            <p className="mt-0.5 truncate text-xs text-slate-500">{user?.email}</p>
+            <p className="mt-0.5 truncate text-xs text-slate-500">
+              <Phi>{user?.email}</Phi>
+            </p>
             <p className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-brand-50 px-2 py-0.5 text-[11px] font-medium text-brand-700">
               <Shield className="h-3 w-3" />
               {roleLabel(user?.role)}
@@ -80,14 +116,27 @@ function UserMenu() {
   )
 }
 
-export default function Layout() {
+function LayoutShell() {
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
   const location = useLocation()
 
   // Close the mobile drawer whenever the route changes.
   useEffect(() => {
     setMobileOpen(false)
   }, [location.pathname])
+
+  // Global ⌘K / Ctrl+K command-palette shortcut.
+  useEffect(() => {
+    function handleKey(event) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setPaletteOpen((value) => !value)
+      }
+    }
+    window.addEventListener('keydown', handleKey)
+    return () => window.removeEventListener('keydown', handleKey)
+  }, [])
 
   return (
     <div className="flex h-screen overflow-hidden bg-slate-50">
@@ -131,7 +180,22 @@ export default function Layout() {
               </p>
             </div>
           </div>
-          <UserMenu />
+          <div className="flex items-center gap-2 sm:gap-3">
+            <PrivacyToggle />
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white py-1.5 pl-3 pr-2 text-slate-400 transition hover:border-slate-300 hover:text-slate-600"
+              aria-label="Open command palette"
+            >
+              <Search className="h-4 w-4" />
+              <span className="hidden text-xs sm:inline">Search…</span>
+              <kbd className="hidden rounded border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-400 md:inline">
+                {commandShortcutLabel()}
+              </kbd>
+            </button>
+            <UserMenu />
+          </div>
         </header>
 
         <main className="flex-1 overflow-y-auto">
@@ -140,6 +204,22 @@ export default function Layout() {
           </div>
         </main>
       </div>
+
+      {paletteOpen ? (
+        <CommandPalette onClose={() => setPaletteOpen(false)} />
+      ) : null}
     </div>
+  )
+}
+
+/**
+ * Provides the app-wide Privacy Mode state to the shell (top bar toggle) and
+ * every page rendered through the <Outlet />, then renders the console.
+ */
+export default function Layout() {
+  return (
+    <PrivacyProvider>
+      <LayoutShell />
+    </PrivacyProvider>
   )
 }

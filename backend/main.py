@@ -1,4 +1,4 @@
-"""FastAPI application entrypoint for the Hospital EMR (Phase 3)."""
+"""FastAPI application entrypoint for the Hospital EMR (Phase 4)."""
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -8,11 +8,14 @@ from routers import (
     auth,
     encounters,
     inventory,
+    invoices,
     lab,
     patients,
+    payments,
     pharmacy,
     portal,
     prescriptions,
+    scriptural_healing,
     users,
     vitals,
 )
@@ -22,8 +25,8 @@ init_db()
 
 app = FastAPI(
     title="Hospital EMR API",
-    version="3.0.0",
-    description="Phase 3 backend for the Hospital EMR system (RBAC, Lab & Pharmacy).",
+    version="4.0.0",
+    description="Phase 4 backend for the Hospital EMR system (Billing & Flutterwave payments).",
 )
 
 app.add_middleware(
@@ -44,4 +47,8 @@ app.include_router(lab.router)
 app.include_router(pharmacy.router)
 app.include_router(inventory.router)
 app.include_router(portal.router)
+app.include_router(scriptural_healing.portal_router)
+app.include_router(scriptural_healing.staff_router)
 app.include_router(appointments.router)
+app.include_router(invoices.router)
+app.include_router(payments.router)

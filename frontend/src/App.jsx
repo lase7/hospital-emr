@@ -14,8 +14,11 @@ import AdminUsers from './pages/AdminUsers'
 import PortalOverview from './pages/PortalOverview'
 import PortalAppointments from './pages/PortalAppointments'
 import PortalRecords from './pages/PortalRecords'
+import PortalScriptural from './pages/PortalScriptural'
+import PortalBilling from './pages/PortalBilling'
 import PortalProfile from './pages/PortalProfile'
 import StaffAppointments from './pages/StaffAppointments'
+import StaffBilling from './pages/StaffBilling'
 import NotFound from './pages/NotFound'
 
 /** Send each role to its natural landing page. */
@@ -79,6 +82,22 @@ export default function App() {
                 }
               />
               <Route
+                path="/portal/scriptural"
+                element={
+                  <RoleGuard permission="viewPatientPortal">
+                    <PortalScriptural />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/portal/billing"
+                element={
+                  <RoleGuard permission="viewPatientPortal">
+                    <PortalBilling />
+                  </RoleGuard>
+                }
+              />
+              <Route
                 path="/portal/profile"
                 element={
                   <RoleGuard permission="viewPatientPortal">
@@ -119,6 +138,14 @@ export default function App() {
                 element={
                   <RoleGuard permission="viewInventory">
                     <InventoryStore />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/billing"
+                element={
+                  <RoleGuard permission="viewBilling">
+                    <StaffBilling />
                   </RoleGuard>
                 }
               />

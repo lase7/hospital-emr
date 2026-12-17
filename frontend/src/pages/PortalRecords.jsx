@@ -8,6 +8,8 @@ import {
 } from 'lucide-react'
 import api, { getErrorMessage } from '../api/client'
 import { Alert, Badge, Card, EmptyState, FullPageLoader, StatusBadge } from '../components/ui'
+import VitalTrendChart from '../components/VitalTrendChart'
+import { VitalReadingBadge } from '../components/VitalSafetyBadge'
 import { formatDate, formatDateTime } from '../lib/format'
 
 const TABS = [
@@ -191,33 +193,46 @@ function VitalsTab({ vitals }) {
     )
   }
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[560px] text-left text-sm">
-        <thead>
-          <tr className="border-b border-slate-100 text-[11px] uppercase tracking-wide text-slate-400">
-            <th className="px-3 py-2 font-semibold">Date</th>
-            <th className="px-3 py-2 font-semibold">Blood pressure</th>
-            <th className="px-3 py-2 font-semibold">Heart rate</th>
-            <th className="px-3 py-2 font-semibold">Temp</th>
-            <th className="px-3 py-2 font-semibold">SpO₂</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-slate-50">
-          {vitals.map((v) => (
-            <tr key={v.id} className="text-slate-600">
-              <td className="whitespace-nowrap px-3 py-2">
-                {formatDateTime(v.recorded_at)}
-              </td>
-              <td className="px-3 py-2">
-                {v.bp_systolic ?? '—'}/{v.bp_diastolic ?? '—'} mmHg
-              </td>
-              <td className="px-3 py-2">{v.heart_rate ?? '—'} bpm</td>
-              <td className="px-3 py-2">{v.temp_c ?? '—'} °C</td>
-              <td className="px-3 py-2">{v.spo2 ?? '—'} %</td>
+    <div className="space-y-5">
+      <div className="rounded-xl border border-slate-200 bg-slate-50/40 px-2 py-4 sm:px-4">
+        <p className="mb-2 px-2 text-xs font-semibold uppercase tracking-wide text-slate-400">
+          Trends over time
+        </p>
+        <VitalTrendChart vitals={vitals} />
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[620px] text-left text-sm">
+          <thead>
+            <tr className="border-b border-slate-100 text-[11px] uppercase tracking-wide text-slate-400">
+              <th className="px-3 py-2 font-semibold">Date</th>
+              <th className="px-3 py-2 font-semibold">Blood pressure</th>
+              <th className="px-3 py-2 font-semibold">Heart rate</th>
+              <th className="px-3 py-2 font-semibold">Temp</th>
+              <th className="px-3 py-2 font-semibold">SpO₂</th>
+              <th className="px-3 py-2 font-semibold">Status</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody className="divide-y divide-slate-50">
+            {vitals.map((v) => (
+              <tr key={v.id} className="text-slate-600">
+                <td className="whitespace-nowrap px-3 py-2">
+                  {formatDateTime(v.recorded_at)}
+                </td>
+                <td className="px-3 py-2">
+                  {v.bp_systolic ?? '—'}/{v.bp_diastolic ?? '—'} mmHg
+                </td>
+                <td className="px-3 py-2">{v.heart_rate ?? '—'} bpm</td>
+                <td className="px-3 py-2">{v.temp_c ?? '—'} °C</td>
+                <td className="px-3 py-2">{v.spo2 ?? '—'} %</td>
+                <td className="px-3 py-2">
+                  <VitalReadingBadge reading={v} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }

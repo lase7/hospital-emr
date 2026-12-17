@@ -13,14 +13,17 @@ from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
+import billing
 import schemas
 from auth import require_patient
 from database import get_db
 from models import (
     Appointment,
     Encounter,
+    Invoice,
     LabOrder,
     Patient,
+    Payment,
     Prescription,
     User,
     Vitals,
@@ -231,3 +234,137 @@ def cancel_my_appointment(
     db.commit()
     db.refresh(appointment)
     return appointment
+
+
+# --------------------------------------------------------------------------- #
+# Billing & payments (Phase 4)
+# --------------------------------------------------------------------------- #
+@router.get("/invoices", response_model=List[schemas.PortalInvoiceOut])
+def list_my_invoices(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_patient),
+):
+    """List the signed-in patient's own invoices (newest first)."""
+    patient = _linked_patient(db, current_user)
+    return (
+        db.query(Invoice)
+        .filter(Invoice.patient_id == patient.id)
+        .order_by(Invoice.created_at.desc(), Invoice.id.desc())
+        .all()
+    )
+
+
+@router.post(
+    "/invoices/{invoice_id}/pay",
+    response_model=schemas.InvoiceCheckoutOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def pay_my_invoice(
+    invoice_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_patient),
+):
+    """Initiate a Flutterwave Standard checkout for one of the patient's invoices.
+
+    Creates a ``pending`` Payment and returns the hosted ``checkout_url`` plus
+    the ``tx_ref`` the client can poll. Falls back to a local mock checkout when
+    ``FLW_SECRET_KEY`` is not configured.
+    """
+    patient = _linked_patient(db, current_user)
+    invoice = db.get(Invoice, invoice_id)
+    if invoice is None or invoice.patient_id != patient.id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Invoice not found"
+        )
+    if invoice.status == "paid":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This invoice has already been paid",
+        )
+
+    tx_ref = billing.generate_tx_ref(invoice.id)
+    payment = Payment(
+        invoice_id=invoice.id,
+        gateway="flutterwave",
+        tx_ref=tx_ref,
+        amount=invoice.amount,
+        currency=invoice.currency,
+        status="pending",
+    )
+    db.add(payment)
+    db.commit()
+    db.refresh(payment)
+
+    try:
+        charge = billing.initiate_charge(
+            tx_ref=tx_ref,
+            amount=invoice.amount,
+            currency=invoice.currency,
+            email=current_user.email,
+            name=f"{patient.first_name} {patient.last_name}".strip(),
+            title=invoice.description,
+        )
+    except Exception as exc:  # pragma: no cover - network failure path
+        payment.status = "failed"
+        db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Unable to start the payment with Flutterwave",
+        ) from exc
+
+    return schemas.InvoiceCheckoutOut(
+        invoice_id=invoice.id,
+        tx_ref=tx_ref,
+        checkout_url=charge["checkout_url"],
+        amount=invoice.amount,
+        currency=invoice.currency,
+        status="pending",
+        mode=charge["mode"],
+    )
+
+
+@router.get("/payments/{tx_ref}", response_model=schemas.PaymentStatusOut)
+def verify_my_payment(
+    tx_ref: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_patient),
+):
+    """Poll a payment's status.
+
+    When Flutterwave is configured the gateway is queried directly and a
+    successful transaction settles the invoice; otherwise the locally-recorded
+    status is returned (mock mode).
+    """
+    patient = _linked_patient(db, current_user)
+    payment = (
+        db.query(Payment)
+        .join(Invoice, Payment.invoice_id == Invoice.id)
+        .filter(Payment.tx_ref == tx_ref, Invoice.patient_id == patient.id)
+        .first()
+    )
+    if payment is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Payment not found"
+        )
+
+    remote = billing.verify_transaction(tx_ref)
+    if remote is not None:
+        remote_status = str(remote.get("status", "")).lower()
+        flw_id = remote.get("id")
+        if remote_status == "successful":
+            billing.settle_payment(
+                db, payment, status="successful", flw_tx_id=flw_id
+            )
+        elif remote_status in {"failed", "cancelled", "error"}:
+            billing.settle_payment(db, payment, status="failed", flw_tx_id=flw_id)
+
+    invoice = payment.invoice or db.get(Invoice, payment.invoice_id)
+    return schemas.PaymentStatusOut(
+        tx_ref=payment.tx_ref,
+        invoice_id=payment.invoice_id,
+        amount=payment.amount,
+        currency=payment.currency,
+        status=payment.status,
+        invoice_status=invoice.status if invoice is not None else "unpaid",
+        flutterwave_tx_id=payment.flutterwave_tx_id,
+    )

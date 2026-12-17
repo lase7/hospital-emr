@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 import schemas
 from auth import CARE_TEAM_ROLES, CLINICAL_ROLES, MANAGE_ROLES, require_roles
+from clinical_safety import check_allergy_conflict
 from database import get_db
 from models import Encounter, InventoryItem, Prescription, User
 
@@ -37,8 +38,15 @@ def create_prescription(
     db: Session = Depends(get_db),
     _: User = Depends(_WRITE),
 ):
-    """Prescribe a medication for an encounter."""
-    if db.get(Encounter, payload.encounter_id) is None:
+    """Prescribe a medication for an encounter.
+
+    Clinical-safety guard: if the patient has a recorded allergy that conflicts
+    with (or cross-reacts with) the medication, the request is rejected with
+    ``409 Conflict`` unless the caller explicitly sets
+    ``override_allergy_warning=true``.
+    """
+    encounter = db.get(Encounter, payload.encounter_id)
+    if encounter is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Encounter not found")
 
     if payload.inventory_item_id is not None and db.get(
@@ -48,7 +56,25 @@ def create_prescription(
             status_code=status.HTTP_404_NOT_FOUND, detail="Inventory item not found"
         )
 
-    prescription = Prescription(**payload.model_dump())
+    if not payload.override_allergy_warning:
+        patient = encounter.patient
+        conflict = check_allergy_conflict(
+            patient.allergies if patient is not None else None,
+            payload.medication_name,
+        )
+        if conflict is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "error": "allergy_conflict",
+                    "message": conflict["message"],
+                    "conflict": conflict,
+                },
+            )
+
+    prescription = Prescription(
+        **payload.model_dump(exclude={"override_allergy_warning"})
+    )
     db.add(prescription)
     db.commit()
     db.refresh(prescription)

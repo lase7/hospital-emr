@@ -1,8 +1,9 @@
-"""Pydantic v2 schemas (request/response models) for the Hospital EMR (Phase 3)."""
+"""Pydantic v2 schemas (request/response models) for the Hospital EMR (P
+hase 4)."""
 from datetime import date, datetime
 from typing import List, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 # ``admin`` is retained as a legacy alias of ``super_admin``.
 Role = Literal[
@@ -148,9 +149,21 @@ class VitalsUpdate(BaseModel):
     recorded_at: Optional[datetime] = None
 
 
+class VitalFlag(BaseModel):
+    """A single clinical-safety flag raised by a vitals reading."""
+
+    metric: str
+    field: str
+    label: str
+    severity: Literal["warning", "critical"]
+    value: float
+    message: str
+
+
 class VitalsOut(VitalsBase):
     id: int
     recorded_at: datetime
+    flags: List[VitalFlag] = []
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -199,7 +212,28 @@ class PrescriptionBase(BaseModel):
 
 
 class PrescriptionCreate(PrescriptionBase):
-    pass
+    # When an allergy conflict is detected the caller must explicitly set this
+    # to ``True`` to confirm they are prescribing despite the warning. Without
+    # it the API responds ``409 Conflict`` and the UI surfaces the alert.
+    override_allergy_warning: bool = False
+
+
+class AllergyConflict(BaseModel):
+    """Structured allergy match returned in the ``409`` detail payload."""
+
+    allergy: str
+    medication: str
+    matched_on: str
+    severity: Literal["warning", "critical"]
+    message: str
+
+
+class AllergyConflictDetail(BaseModel):
+    """Body of the ``409`` response when a prescription clashes with allergies."""
+
+    error: Literal["allergy_conflict"] = "allergy_conflict"
+    message: str
+    conflict: AllergyConflict
 
 
 class PrescriptionUpdate(BaseModel):
@@ -332,6 +366,7 @@ class PortalVitalsOut(BaseModel):
     temp_c: Optional[float] = None
     spo2: Optional[int] = None
     recorded_at: datetime
+    flags: List[VitalFlag] = []
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -392,3 +427,174 @@ class DoctorOptionOut(BaseModel):
 
 class RoleList(BaseModel):
     roles: List[str]
+
+
+# --------------------------------------------------------------------------- #
+# Billing & Flutterwave payments (Phase 4)
+#
+# Staff-facing types (``InvoiceCreate`` / ``StaffInvoiceOut``) are raised from
+# the billing desk and therefore *do* carry the patient identity. The
+# patient-facing types are self-scoped: the patient id never appears in a
+# response because the caller *is* the patient.
+# --------------------------------------------------------------------------- #
+InvoiceStatus = Literal["unpaid", "paid"]
+PaymentStatus = Literal["pending", "successful", "failed"]
+
+
+class InvoiceCreate(BaseModel):
+    """Staff payload for raising a new (unpaid) invoice against a patient."""
+
+    patient_id: int
+    description: str = Field(
+        ..., min_length=1, max_length=255, description="What is being billed for"
+    )
+    amount: float = Field(..., gt=0, description="Amount to charge (NGN by default)")
+    currency: str = Field(
+        "NGN",
+        min_length=3,
+        max_length=3,
+        description="ISO-4217 currency code; defaults to NGN",
+    )
+
+    @field_validator("description")
+    @classmethod
+    def _description_not_blank(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("description must not be blank")
+        return cleaned
+
+    @field_validator("currency")
+    @classmethod
+    def _normalise_currency(cls, value: str) -> str:
+        return value.strip().upper()
+
+
+class StaffInvoiceOut(BaseModel):
+    """Hospital-wide invoice view (staff only) — includes the patient identity."""
+
+    id: int
+    patient_id: int
+    patient_name: Optional[str] = None
+    patient_mrn: Optional[str] = None
+    description: str
+    amount: float
+    currency: str = "NGN"
+    status: InvoiceStatus = "unpaid"
+    created_at: datetime
+    paid_at: Optional[datetime] = None
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PortalInvoiceOut(BaseModel):
+    id: int
+    description: str
+    amount: float
+    currency: str = "NGN"
+    status: InvoiceStatus = "unpaid"
+    created_at: datetime
+    paid_at: Optional[datetime] = None
+    # NOTE: patient_id is intentionally excluded (it is always the caller).
+    model_config = ConfigDict(from_attributes=True)
+
+
+class InvoiceCheckoutOut(BaseModel):
+    """Returned when a patient initiates a Flutterwave Standard checkout."""
+
+    invoice_id: int
+    tx_ref: str
+    checkout_url: str
+    amount: float
+    currency: str = "NGN"
+    status: PaymentStatus = "pending"
+    mode: Literal["live", "mock"] = "live"
+
+
+class PaymentStatusOut(BaseModel):
+    """Result of polling a payment (locally, and — when enabled — at Flutterwave)."""
+
+    tx_ref: str
+    invoice_id: int
+    amount: float
+    currency: str = "NGN"
+    status: PaymentStatus = "pending"
+    invoice_status: InvoiceStatus = "unpaid"
+    flutterwave_tx_id: Optional[str] = None
+
+
+class WebhookAckOut(BaseModel):
+    status: str
+    message: str
+
+
+# --------------------------------------------------------------------------- #
+# Scriptural healing (spiritual care)
+# --------------------------------------------------------------------------- #
+ScriptureCategory = Literal["healing", "peace", "strength", "hope", "gratitude"]
+PrayerRequestStatus = Literal["pending", "prayed_for"]
+
+
+class ScriptureOut(BaseModel):
+    id: int
+    title: str
+    reference: str
+    text: str
+    category: ScriptureCategory
+    created_at: datetime
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ScriptureFeedOut(BaseModel):
+    """Patient response for ``GET /portal/scriptures``.
+
+    Bundles the (optionally category-filtered) ``scriptures`` list with the
+    deterministic ``verse_of_the_day`` so a single request powers the page.
+    """
+
+    verse_of_the_day: Optional[ScriptureOut] = None
+    count: int
+    scriptures: List[ScriptureOut]
+
+
+class PrayerRequestCreate(BaseModel):
+    """Patient payload — the patient/ownership comes from the session."""
+
+    request_text: str = Field(..., min_length=1, max_length=2000)
+    is_anonymous: bool = False
+
+    @field_validator("request_text")
+    @classmethod
+    def _request_text_not_blank(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("request_text must not be blank")
+        return cleaned
+
+
+class PrayerRequestOut(BaseModel):
+    id: int
+    request_text: str
+    is_anonymous: bool = False
+    status: PrayerRequestStatus = "pending"
+    created_at: datetime
+    # NOTE: patient_id is intentionally excluded (it is always the caller).
+    model_config = ConfigDict(from_attributes=True)
+
+
+class StaffPrayerRequestOut(BaseModel):
+    """Chaplaincy/staff view of a prayer request.
+
+    Patient identity fields are ``None`` whenever the request is anonymous so
+    that staff can pray over it without ever seeing who sent it.
+    """
+
+    id: int
+    request_text: str
+    is_anonymous: bool = False
+    status: PrayerRequestStatus = "pending"
+    created_at: datetime
+    patient_id: Optional[int] = None
+    patient_name: Optional[str] = None
+    patient_mrn: Optional[str] = None
+    prayed_at: Optional[datetime] = None
+    model_config = ConfigDict(from_attributes=True)
