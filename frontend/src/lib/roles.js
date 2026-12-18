@@ -66,6 +66,8 @@ export const PERMISSIONS = {
   // Care Team messaging desk (Stage 2). Peer-buddy threads are patients-only and
   // never appear here; this permission gates the staff care-team inbox.
   viewMessages: ['super_admin', 'admin', 'doctor', 'nurse'],
+  // Shared mood / spirit check-ins surfaced on the staff triage rail.
+  viewMoodAlerts: ['super_admin', 'admin', 'doctor', 'nurse'],
 }
 
 /** True when `role` holds `permission`. */

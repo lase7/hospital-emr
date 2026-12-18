@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useLocation } from 'react-router-dom'
 import { ArrowLeft, Inbox, MessagesSquare, Search } from 'lucide-react'
 import api, { getErrorMessage } from '../api/client'
 import ChatThread, { Avatar } from '../components/ChatThread'
@@ -58,6 +59,11 @@ function ConversationRow({ conversation, active, onSelect }) {
 }
 
 export default function StaffMessages() {
+  const location = useLocation()
+  // The triage rail's "Message Patient" shortcut navigates here with the
+  // conversation it just opened/created so we can jump straight into the thread.
+  const initialConversationId = location.state?.conversationId ?? null
+
   const [conversations, setConversations] = useState([])
   const [listLoading, setListLoading] = useState(true)
   const [error, setError] = useState('')
@@ -95,9 +101,16 @@ export default function StaffMessages() {
     }
   }, [])
 
-  useEffect(() => {
+      useEffect(() => {
     loadConversations()
   }, [loadConversations])
+
+  // Auto-open the conversation handed to us by the triage rail shortcut.
+  useEffect(() => {
+    if (initialConversationId) {
+      openConversation(initialConversationId)
+    }
+  }, [initialConversationId, openConversation])
 
   async function handleSend(body) {
     if (!activeId) return

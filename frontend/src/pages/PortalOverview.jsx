@@ -30,6 +30,7 @@ import {
 } from '../components/ui'
 import VitalTrendChart from '../components/VitalTrendChart'
 import { VitalReadingBadge } from '../components/VitalSafetyBadge'
+import MoodCheckInWidget from '../components/MoodCheckInWidget'
 import { useAuth } from '../context/AuthContext'
 import {
   calculateAge,
@@ -265,6 +266,9 @@ export default function PortalOverview() {
           </div>
         </div>
       </Card>
+
+      {/* Daily Mood & Spirit check-in (Stage 3) */}
+      <MoodCheckInWidget />
 
       {/* Allergy safety strip */}
       {allergyFlag ? (

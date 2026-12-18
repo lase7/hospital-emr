@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import {
   Activity,
   ChevronDown,
@@ -262,6 +263,9 @@ function PostCard({
 }
 
 export default function PortalCommunity() {
+  const [searchParams] = useSearchParams()
+  const requestedLounge = searchParams.get('lounge')
+
   const [profile, setProfile] = useState(null)
   const [lounges, setLounges] = useState([])
   const [posts, setPosts] = useState([])
@@ -312,7 +316,16 @@ export default function PortalCommunity() {
         setProfile(profileRes.data)
         setLounges(loungeRes.data)
         setPosts(postRes.data)
-        setActiveLoungeId((current) => current ?? loungeRes.data[0]?.id ?? null)
+        setActiveLoungeId((current) => {
+          if (current != null) return current
+          // A ?lounge=<slug> deep link (e.g. from the mood check-in widget)
+          // preselects the suggested room.
+          if (requestedLounge) {
+            const match = loungeRes.data.find((lounge) => lounge.slug === requestedLounge)
+            if (match) return match.id
+          }
+          return loungeRes.data[0]?.id ?? null
+        })
         setError('')
       } catch (err) {
         if (active) setError(getErrorMessage(err))
@@ -324,7 +337,7 @@ export default function PortalCommunity() {
     return () => {
       active = false
     }
-  }, [])
+  }, [requestedLounge])
 
   const loungePosts = useMemo(
     () => posts.filter((post) => post.post_type === 'lounge' && post.lounge_id === activeLoungeId),

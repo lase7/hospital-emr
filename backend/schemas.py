@@ -934,3 +934,107 @@ class ConversationMuteUpdate(BaseModel):
     """
 
     is_muted: Optional[bool] = None
+
+
+class StaffConversationCreate(BaseModel):
+    """A staff member opening (or reusing) a care-team thread with a patient.
+
+    Used by the triage rail's "Message Patient" shortcut so a clinician can
+    reach out from a mood alert even before the patient has written in.
+    """
+
+    patient_id: int
+    message: Optional[str] = Field(None, max_length=4000)
+
+    @field_validator("message")
+    @classmethod
+    def _clean_message(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
+# --------------------------------------------------------------------------- #
+# Patient Community Platform (Stage 3): Daily Mood & Spirit Check-In.
+#
+# A patient logs how their spirit feels today. Flagged moods (lonely /
+# overwhelmed / tired) earn a smart, empathetic ``support_response`` bundling a
+# matched scripture and a suggested support lounge. A check-in may be escalated
+# to the care team / chaplain, where it surfaces on the staff triage rail until
+# acknowledged.
+# --------------------------------------------------------------------------- #
+MoodType = Literal["peaceful", "hopeful", "tired", "lonely", "overwhelmed"]
+
+
+class MoodCheckInCreate(BaseModel):
+    """Patient payload — the patient/ownership comes from the session."""
+
+    mood: MoodType
+    note: Optional[str] = Field(None, max_length=500)
+    shared_with_care_team: bool = False
+
+    @field_validator("note")
+    @classmethod
+    def _clean_note(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
+class MoodCheckInOut(BaseModel):
+    id: int
+    mood: MoodType
+    note: Optional[str] = None
+    shared_with_care_team: bool = False
+    care_team_acknowledged_at: Optional[datetime] = None
+    created_at: datetime
+    # NOTE: patient_id is intentionally excluded (it is always the caller).
+    model_config = ConfigDict(from_attributes=True)
+
+
+class SupportResponseOut(BaseModel):
+    """Empathetic follow-up returned after a flagged mood check-in.
+
+    Bundles a warm message, a matched comforting scripture and a suggested
+    support lounge, plus whether 1-click care-team escalation is available.
+    """
+
+    message: str
+    scripture: Optional[ScriptureOut] = None
+    suggested_lounge: Optional[LoungeOut] = None
+    escalation_available: bool = False
+
+
+class MoodCheckInCreateOut(BaseModel):
+    """Response to ``POST /portal/check-ins``: the saved check-in + support."""
+
+    check_in: MoodCheckInOut
+    support_response: Optional[SupportResponseOut] = None
+
+
+class MoodCheckInHistoryOut(BaseModel):
+    """The patient's own check-in history with streak/today metadata."""
+
+    checked_in_today: bool = False
+    streak: int = 0
+    check_ins: List[MoodCheckInOut] = []
+
+
+class StaffMoodAlertOut(BaseModel):
+    """A shared, unacknowledged check-in as surfaced on the staff triage rail.
+
+    Carries the patient identity because clinical roles legitimately need it to
+    follow up; the UI still blurs it under Privacy Mode.
+    """
+
+    id: int
+    mood: MoodType
+    note: Optional[str] = None
+    shared_with_care_team: bool = True
+    created_at: datetime
+    patient_id: Optional[int] = None
+    patient_name: Optional[str] = None
+    patient_mrn: Optional[str] = None
+    model_config = ConfigDict(from_attributes=True)

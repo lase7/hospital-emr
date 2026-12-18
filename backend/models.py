@@ -76,6 +76,11 @@ class Patient(Base):
         back_populates="patient",
         cascade="all, delete-orphan",
     )
+    mood_check_ins = relationship(
+        "MoodCheckIn",
+        back_populates="patient",
+        cascade="all, delete-orphan",
+    )
 
     def __repr__(self) -> str:  # pragma: no cover - debug helper
         return f"<Patient id={self.id} mrn={self.mrn!r} name={self.first_name} {self.last_name}>"
@@ -652,4 +657,55 @@ class Message(Base):
         return (
             f"<Message id={self.id} conversation_id={self.conversation_id} "
             f"sender_user_id={self.sender_user_id}>"
+        )
+
+
+# --------------------------------------------------------------------------- #
+# Patient Community Platform (Stage 3)
+#
+# Daily Mood & Spirit Check-In with proactive care escalation. A patient logs
+# how their spirit feels today (``mood`` in {peaceful, hopeful, tired, lonely,
+# overwhelmed}) with an optional short journal ``note``. When they choose to
+# ``share_with_care_team`` (or tap "Notify Care Team / Chaplain" on a flagged
+# mood), the check-in surfaces on the staff triage rail until a staff member
+# ``acknowledge``s it (``care_team_acknowledged_at`` / ``acknowledged_by_user_id``).
+# --------------------------------------------------------------------------- #
+class MoodCheckIn(Base):
+    """A single daily mood / spirit check-in from a patient."""
+
+    __tablename__ = "mood_check_ins"
+
+    id = Column(Integer, primary_key=True, index=True)
+    patient_id = Column(Integer, ForeignKey("patients.id"), nullable=False, index=True)
+    # mood in {"peaceful", "hopeful", "tired", "lonely", "overwhelmed"}
+    mood = Column(String, nullable=False, index=True)
+    note = Column(Text, nullable=True)
+    # Whether the patient chose to surface this to their care team / chaplain.
+    shared_with_care_team = Column(
+        Boolean, nullable=False, default=False, index=True
+    )
+    # Set when a staff member acknowledges the shared check-in.
+    care_team_acknowledged_at = Column(DateTime, nullable=True)
+    acknowledged_by_user_id = Column(
+        Integer, ForeignKey("users.id"), nullable=True
+    )
+    created_at = Column(DateTime, default=utcnow, nullable=False, index=True)
+
+    patient = relationship("Patient", back_populates="mood_check_ins")
+    acknowledged_by = relationship("User")
+
+    @property
+    def patient_name(self):
+        if self.patient is None:
+            return None
+        return f"{self.patient.first_name} {self.patient.last_name}"
+
+    @property
+    def patient_mrn(self):
+        return self.patient.mrn if self.patient is not None else None
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return (
+            f"<MoodCheckIn id={self.id} patient_id={self.patient_id} "
+            f"mood={self.mood!r} shared={self.shared_with_care_team}>"
         )

@@ -676,6 +676,46 @@ def list_staff_conversations(
     return summaries
 
 
+@staff_router.post(
+    "/conversations",
+    response_model=schemas.StaffConversationOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def start_staff_conversation(
+    payload: schemas.StaffConversationCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(_staff_guard),
+):
+    """Open (or reuse) a care-team chat with a patient.
+
+    Powers the triage rail's "Message Patient" shortcut so a clinician can
+    reach out proactively — even before the patient has written in. The patient
+    must have a linked portal login to take part.
+    """
+    patient = db.get(Patient, payload.patient_id)
+    if patient is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found"
+        )
+    if patient.user_id is None or patient.user_id == current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This patient cannot receive messages yet",
+        )
+
+    conversation = _find_direct_conversation(
+        db, "care_team", [current_user.id, patient.user_id]
+    )
+    if conversation is None:
+        conversation = _new_direct_conversation(
+            db, "care_team", [current_user.id, patient.user_id]
+        )
+    participant = _require_participant(db, conversation, current_user.id)
+    if payload.message:
+        _create_message(db, conversation, current_user, payload.message)
+    return _staff_summary(db, conversation, participant, current_user.id)
+
+
 def _require_care_team(db: Session, conversation: Conversation) -> None:
     if conversation.conversation_type != "care_team":
         raise HTTPException(

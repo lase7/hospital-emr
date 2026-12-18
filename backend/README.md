@@ -87,3 +87,28 @@ header must match (constant-time comparison). Without a hash, unsigned webhooks
 are only accepted when no secret key is configured (pure dev mode); if a secret
 key *is* present they are rejected. Incoming amounts and currencies are always
 validated against the recorded payment before settling an invoice.
+
+## Daily Mood & Spirit Check-In (Patient Community Platform, Stage 3)
+
+A private daily check-in that lets a patient log how their spirit feels, with a
+compassionate, scripture-backed follow-up when they are struggling.
+
+| Method  | Path | Roles | Purpose |
+| ------- | ---- | ----- | ------- |
+| `GET`   | `/portal/check-ins` | patient | History (newest first) plus `checked_in_today` and the current `streak` |
+| `POST`  | `/portal/check-ins` | patient | Log a mood (`peaceful\|hopeful\|tired\|lonely\|overwhelmed`) + optional note |
+| `PATCH` | `/portal/check-ins/{id}/share` | patient | 1-click **Notify Care Team / Chaplain** escalation |
+| `GET`   | `/check-ins/alerts` | super_admin, doctor, nurse | Shared, **unacknowledged** check-ins for the triage rail |
+| `PATCH` | `/check-ins/{id}/acknowledge` | super_admin, doctor, nurse | Clear an alert from the triage rail |
+
+Flagged moods (`tired`, `lonely`, `overwhelmed`) return a `support_response`
+bundling an empathetic message, a matched scripture and a suggested support
+lounge, so the portal can offer comfort and 1-click escalation.
+
+The staff triage rail's **Message Patient** shortcut opens (or reuses) a
+care-team thread via `POST /messages/conversations` (`{ "patient_id": … }`), so
+a clinician can reach out straight from a mood alert. Patient-facing check-in
+data is always self-scoped; the staff view carries the patient identity because
+clinical roles legitimately need it to follow up.
+
+

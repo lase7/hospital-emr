@@ -6,9 +6,11 @@ name / email / MRN ever leaks), unread counts, the mute toggle, conversation
 reuse, and the staff desk.
 """
 import json
+from datetime import date
 
 import pytest
 
+import models
 from conftest import login_headers
 
 PORTAL_READ_PATHS = [
@@ -474,3 +476,76 @@ def test_peer_contact_list_is_pseudonymous(client, portal_setup):
     assert [row["display_handle"] for row in rows] == ["GraceNote"]
     text = json.dumps(rows)
     assert "Bob" not in text and "Brown" not in text and "MRN-PORTAL-B" not in text
+
+
+# --------------------------------------------------------------------------- #
+# Staff-initiated care-team conversation (triage-rail "Message Patient" shortcut)
+# --------------------------------------------------------------------------- #
+def _staff_start(client, headers, patient_id, message=None):
+    payload = {"patient_id": patient_id}
+    if message:
+        payload["message"] = message
+    return client.post("/messages/conversations", json=payload, headers=headers)
+
+
+def test_staff_starts_a_care_team_conversation(client, portal_setup):
+    doctor = portal_setup["doctor"]
+    staff_headers = login_headers(client, doctor.email)
+    patient = portal_setup["patient_a"]
+
+    res = _staff_start(client, staff_headers, patient.id, message="Thinking of you")
+    assert res.status_code == 201, res.text
+    body = res.json()
+    assert body["conversation_type"] == "care_team"
+    assert body["patient_name"] == "Alice Adams"
+    assert body["patient_mrn"] == "MRN-PORTAL-A"
+
+    # The patient now sees the thread and the message in their inbox.
+    thread = client.get(
+        f"/portal/messages/conversations/{body['id']}", headers=portal_setup["headers_a"]
+    )
+    assert thread.status_code == 200, thread.text
+    assert thread.json()["messages"][-1]["body"] == "Thinking of you"
+
+
+def test_staff_start_reuses_existing_conversation(client, portal_setup):
+    doctor = portal_setup["doctor"]
+    staff_headers = login_headers(client, doctor.email)
+    patient = portal_setup["patient_a"]
+
+    first = _staff_start(client, staff_headers, patient.id).json()
+    second = _staff_start(client, staff_headers, patient.id).json()
+    assert first["id"] == second["id"]
+
+
+def test_staff_start_unknown_patient_is_404(client, portal_setup):
+    doctor = portal_setup["doctor"]
+    staff_headers = login_headers(client, doctor.email)
+    assert _staff_start(client, staff_headers, 999999).status_code == 404
+
+
+def test_staff_start_rejects_unlinked_patient(client, portal_setup, db_session):
+    doctor = portal_setup["doctor"]
+    staff_headers = login_headers(client, doctor.email)
+    patient = models.Patient(
+        mrn="MRN-NO-LOGIN",
+        first_name="No",
+        last_name="Login",
+        dob=date(1970, 1, 1),
+        gender="male",
+        phone="+1-555-0000",
+        blood_group="O+",
+        allergies="None known",
+    )
+    db_session.add(patient)
+    db_session.commit()
+    db_session.refresh(patient)
+    assert _staff_start(client, staff_headers, patient.id).status_code == 400
+
+
+def test_patient_cannot_start_a_staff_conversation(client, portal_setup):
+    res = _staff_start(
+        client, portal_setup["headers_a"], portal_setup["patient_b"].id
+    )
+    assert res.status_code == 403
+

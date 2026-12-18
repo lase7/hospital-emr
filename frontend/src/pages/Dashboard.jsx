@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import {
   Activity,
   AlertOctagon,
@@ -18,13 +18,14 @@ import {
   Wallet,
   X,
 } from 'lucide-react'
-import api from '../api/client'
+import api, { getErrorMessage } from '../api/client'
 import {
   AppointmentStatusChart,
   CHART_COLORS,
   RevenueBillingChart,
 } from '../components/AnalyticsCharts'
 import BillPatientModal from '../components/BillPatientModal'
+import MoodAlertsCard from '../components/MoodAlertsCard'
 import { VitalSeverityBadge } from '../components/VitalSafetyBadge'
 import {
   Alert,
@@ -143,6 +144,7 @@ function SeverityIcon({ severity }) {
 export default function Dashboard() {
   const { user } = useAuth()
   const role = user?.role
+  const navigate = useNavigate()
 
   const [loading, setLoading] = useState(true)
   const [appointments, setAppointments] = useState([])
@@ -152,9 +154,13 @@ export default function Dashboard() {
   const [labOrders, setLabOrders] = useState([])
   const [invoices, setInvoices] = useState([])
   const [prayers, setPrayers] = useState([])
+  const [moodAlerts, setMoodAlerts] = useState([])
   const [billOpen, setBillOpen] = useState(false)
   const [billPreset, setBillPreset] = useState(null)
   const [banner, setBanner] = useState('')
+  const [railError, setRailError] = useState('')
+  const [acknowledgingId, setAcknowledgingId] = useState(null)
+  const [messagingId, setMessagingId] = useState(null)
 
   useEffect(() => {
     let active = true
@@ -176,6 +182,8 @@ export default function Dashboard() {
       if (can(role, 'viewEncounters')) apply(api.get('/encounters/', { params: { limit: 200 } }), setEncounters)
       if (can(role, 'viewLab')) apply(api.get('/lab/', { params: { status: 'pending', limit: 200 } }), setLabOrders)
       if (can(role, 'viewBilling')) apply(api.get('/invoices'), setInvoices)
+      // Shared mood / spirit check-ins for the triage rail (clinical roles only).
+      if (can(role, 'viewMoodAlerts')) apply(api.get('/check-ins/alerts'), setMoodAlerts)
       // Chaplaincy rail is reserved for the Super Admin desk.
       if (role === 'super_admin') {
         apply(api.get('/prayer-requests', { params: { status: 'pending' } }), setPrayers)
@@ -324,6 +332,36 @@ export default function Dashboard() {
     setBillOpen(true)
   }
 
+  async function handleAcknowledgeAlert(alert) {
+    setAcknowledgingId(alert.id)
+    setRailError('')
+    try {
+      await api.patch(`/check-ins/${alert.id}/acknowledge`)
+      setMoodAlerts((rows) => rows.filter((row) => row.id !== alert.id))
+      setBanner('Mood alert acknowledged — thanks for following up.')
+    } catch (err) {
+      setRailError(getErrorMessage(err))
+    } finally {
+      setAcknowledgingId(null)
+    }
+  }
+
+  async function handleMessagePatient(alert) {
+    if (!alert.patient_id) return
+    setMessagingId(alert.id)
+    setRailError('')
+    try {
+      const { data } = await api.post('/messages/conversations', {
+        patient_id: alert.patient_id,
+      })
+      navigate('/messages', { state: { conversationId: data.id } })
+    } catch (err) {
+      setRailError(getErrorMessage(err))
+    } finally {
+      setMessagingId(null)
+    }
+  }
+
   if (loading) return <FullPageLoader label="Loading dashboard…" />
 
   const firstName = user?.full_name?.split(' ').slice(-1)[0] ?? 'there'
@@ -363,6 +401,22 @@ export default function Dashboard() {
               type="button"
               onClick={() => setBanner('')}
               className="text-emerald-600 hover:text-emerald-800"
+              aria-label="Dismiss"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </Alert>
+      ) : null}
+
+      {railError ? (
+        <Alert tone="red">
+          <div className="flex items-center justify-between gap-3">
+            <span>{railError}</span>
+            <button
+              type="button"
+              onClick={() => setRailError('')}
+              className="text-rose-600 hover:text-rose-800"
               aria-label="Dismiss"
             >
               <X className="h-4 w-4" />
@@ -427,6 +481,16 @@ export default function Dashboard() {
         </div>
 
         <div className="space-y-5">
+          {can(role, 'viewMoodAlerts') ? (
+            <MoodAlertsCard
+              alerts={moodAlerts}
+              onAcknowledge={handleAcknowledgeAlert}
+              onMessage={handleMessagePatient}
+              acknowledgingId={acknowledgingId}
+              messagingId={messagingId}
+            />
+          ) : null}
+
           <Card>
             <CardHeader
               icon={Activity}

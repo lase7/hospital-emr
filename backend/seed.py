@@ -35,6 +35,10 @@ For Stage 2 (Care Team & Peer Buddy Messaging) a second patient login
 sample conversations are seeded: a ``care_team`` thread between the portal
 patient and Dr. Evelyn Stone, and a ``peer_buddy`` thread between the portal
 patient and Aisha's opted-in community handle.
+
+For Stage 3 (Daily Mood & Spirit Check-In) a week of mood check-ins is seeded
+for the portal patient, including one shared, unacknowledged ``lonely`` entry
+so the staff triage rail shows a live alert out of the box.
 """
 import argparse
 from datetime import date, timedelta
@@ -53,6 +57,7 @@ from models import (
     LabOrder,
     Lounge,
     Message,
+    MoodCheckIn,
     Patient,
     Payment,
     PostReaction,
@@ -419,6 +424,27 @@ POST_REACTIONS_DATA = [
     (11, "HopeAnchor", "celebrating"),
     (12, "GraceWalker", "strength"),
     (13, "BrightPath", "celebrating"),
+]
+
+# --------------------------------------------------------------------------- #
+# Patient Community Platform (Stage 3): Daily Mood & Spirit Check-Ins.
+#
+# A week of check-ins for the portal patient (Jordan Blake) so the mood widget
+# has a history + streak to show. One recent ``lonely`` check-in is shared with
+# the care team and left unacknowledged so the staff triage rail has a live
+# alert; an older ``overwhelmed`` one is shared *and* already acknowledged to
+# demonstrate the settled state.
+#
+# (days_ago, mood, note, shared_with_care_team, acknowledged)
+# --------------------------------------------------------------------------- #
+MOOD_CHECK_INS_DATA = [
+    (7, "peaceful", "A quiet, steady morning. Grateful for small mercies.", False, False),
+    (6, "hopeful", "Started a new book and felt a little spark of joy.", False, False),
+    (5, "peaceful", "Slept well and feel more like myself today.", False, False),
+    (4, "overwhelmed", "So many appointments and forms this week.", True, True),
+    (3, "hopeful", "A friend called and it really lifted my spirits.", False, False),
+    (2, "tired", "Long night, low energy today. Taking it slow.", False, False),
+    (1, "lonely", "The evenings feel long and quiet. I miss having someone to talk to.", True, False),
 ]
 
 
@@ -1132,6 +1158,37 @@ def seed(force: bool = False) -> None:
             {patient_user.id: 1900, patient_user2.id: 900},
         )
 
+        # ------------------------------------------------------------------ #
+        # Daily Mood & Spirit Check-Ins (Stage 3)
+        #
+        # A week of check-ins for the portal patient, including one shared,
+        # unacknowledged ``lonely`` entry (a live triage-rail alert) and one
+        # already-acknowledged ``overwhelmed`` entry (a settled example).
+        # ------------------------------------------------------------------ #
+        mood_count = 0
+        shared_open = 0
+        for days_ago, mood, note, shared, acknowledged in MOOD_CHECK_INS_DATA:
+            created_at = now - timedelta(days=days_ago, hours=2)
+            db.add(
+                MoodCheckIn(
+                    patient_id=patients[5].id,
+                    mood=mood,
+                    note=note,
+                    shared_with_care_team=shared,
+                    care_team_acknowledged_at=(
+                        created_at + timedelta(hours=4) if acknowledged else None
+                    ),
+                    acknowledged_by_user_id=(
+                        users["doctor"].id if acknowledged else None
+                    ),
+                    created_at=created_at,
+                )
+            )
+            mood_count += 1
+            if shared and not acknowledged:
+                shared_open += 1
+        db.commit()
+
         print("Seed complete.")
         print(f"  Users:        {len(DEMO_USERS) + 2} (all password {DEFAULT_PASSWORD!r})")
         for full_name, email, role in DEMO_USERS:
@@ -1164,6 +1221,10 @@ def seed(force: bool = False) -> None:
             "  Messaging:    2 conversations "
             "(1 care_team with Dr. Stone, 1 peer_buddy with QuietStrength), "
             "3 messages each"
+        )
+        print(
+            f"  Mood check-ins: {mood_count} over the past week "
+            f"({shared_open} shared & unacknowledged for the triage rail)"
         )
     finally:
         db.close()
