@@ -3,6 +3,7 @@ import { ArrowLeft, Inbox, MessagesSquare, Search } from 'lucide-react'
 import api, { getErrorMessage } from '../api/client'
 import ChatThread, { Avatar } from '../components/ChatThread'
 import { Alert, Badge, Card, EmptyState, FullPageLoader, Phi, Spinner } from '../components/ui'
+import { formatMessagePreview } from '../lib/careStickers'
 
 /** Compact relative timestamp (e.g. "3h", "Jun 5"). */
 function shortTime(value) {
@@ -41,9 +42,9 @@ function ConversationRow({ conversation, active, onSelect }) {
         <p className="mt-0.5 font-mono text-[11px] text-slate-400">
           <Phi>{conversation.patient_mrn ?? '—'}</Phi>
         </p>
-        <div className="mt-1 flex items-center justify-between gap-2">
+                        <div className="mt-1 flex items-center justify-between gap-2">
           <span className="truncate text-xs text-slate-500">
-            {conversation.last_message_preview ?? 'No messages yet'}
+            {formatMessagePreview(conversation.last_message_preview) ?? 'No messages yet'}
           </span>
           {conversation.unread_count > 0 ? (
             <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-brand-600 px-1.5 text-[11px] font-semibold text-white">

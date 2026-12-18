@@ -12,6 +12,7 @@ import {
 import api, { getErrorMessage } from '../api/client'
 import ChatThread, { Avatar } from '../components/ChatThread'
 import { Alert, Badge, Card, EmptyState, FullPageLoader, Spinner } from '../components/ui'
+import { formatMessagePreview } from '../lib/careStickers'
 import { roleLabel } from '../lib/roles'
 
 /** Relative-ish timestamp (e.g. "3h ago", "Jun 5"). */
@@ -70,7 +71,7 @@ function ConversationRow({ conversation, active, onSelect }) {
         </div>
         <div className="mt-1 flex items-center justify-between gap-2">
           <span className="truncate text-xs text-slate-500">
-            {conversation.last_message_preview ?? 'No messages yet'}
+            {formatMessagePreview(conversation.last_message_preview) ?? 'No messages yet'}
           </span>
           {conversation.unread_count > 0 && !conversation.is_muted ? (
             <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-brand-600 px-1.5 text-[11px] font-semibold text-white">
