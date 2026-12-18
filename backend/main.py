@@ -7,6 +7,7 @@ from routers import (
     appointments,
     auth,
     check_ins,
+    circles,
     community,
     encounters,
     inventory,
@@ -57,6 +58,7 @@ app.include_router(messaging.portal_router)
 app.include_router(messaging.staff_router)
 app.include_router(check_ins.portal_router)
 app.include_router(check_ins.staff_router)
+app.include_router(circles.portal_router)
 app.include_router(appointments.router)
 app.include_router(invoices.router)
 app.include_router(payments.router)

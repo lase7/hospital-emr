@@ -16,6 +16,7 @@ import PortalAppointments from './pages/PortalAppointments'
 import PortalRecords from './pages/PortalRecords'
 import PortalScriptural from './pages/PortalScriptural'
 import PortalCommunity from './pages/PortalCommunity'
+import PortalCircles from './pages/PortalCircles'
 import PortalMessages from './pages/PortalMessages'
 import PortalBilling from './pages/PortalBilling'
 import PortalProfile from './pages/PortalProfile'
@@ -97,6 +98,14 @@ export default function App() {
                 element={
                   <RoleGuard permission="viewPatientPortal">
                     <PortalCommunity />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/portal/circles"
+                element={
+                  <RoleGuard permission="viewPatientPortal">
+                    <PortalCircles />
                   </RoleGuard>
                 }
               />

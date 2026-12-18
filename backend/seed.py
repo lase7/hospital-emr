@@ -39,6 +39,10 @@ patient and Aisha's opted-in community handle.
 For Stage 3 (Daily Mood & Spirit Check-In) a week of mood check-ins is seeded
 for the portal patient, including one shared, unacknowledged ``lonely`` entry
 so the staff triage rail shows a live alert out of the box.
+
+For Stage 4 (Live Healing Circles) three themed, real-time rooms are seeded, the
+demo patients are joined up, and each room carries a short, realistic
+conversation so the live chat has history the moment it opens.
 """
 import argparse
 from datetime import date, timedelta
@@ -47,11 +51,14 @@ from auth import hash_password
 from database import Base, SessionLocal, engine
 from models import (
     Appointment,
+    CircleMembership,
+    CircleMessage,
     CommunityPost,
     CommunityProfile,
     Conversation,
     ConversationParticipant,
     Encounter,
+    HealingCircle,
     InventoryItem,
     Invoice,
     LabOrder,
@@ -445,6 +452,146 @@ MOOD_CHECK_INS_DATA = [
     (3, "hopeful", "A friend called and it really lifted my spirits.", False, False),
     (2, "tired", "Long night, low energy today. Taking it slow.", False, False),
     (1, "lonely", "The evenings feel long and quiet. I miss having someone to talk to.", True, False),
+]
+
+# --------------------------------------------------------------------------- #
+# Patient Community Platform (Stage 4): Live Healing Circles.
+#
+# Three themed real-time peer-support rooms. The portal patient ("BrightPath")
+# is a member of every room, and each carries a short, realistic conversation so
+# the live chat has history the moment it is opened.
+#
+# (slug, name, description, topic, icon)
+# --------------------------------------------------------------------------- #
+CIRCLES_DATA = [
+    (
+        "morning-hope",
+        "Morning Hope Circle",
+        "Start the day with encouragement, gratitude and a shared word of hope.",
+        "Encouragement",
+        "Sun",
+    ),
+    (
+        "quiet-night",
+        "Quiet Night Circle",
+        "For the long, sleepless hours \u2014 a calm place to talk to someone.",
+        "Companionship",
+        "Moon",
+    ),
+    (
+        "healing-together",
+        "Healing Together",
+        "Share your recovery journey \u2014 the setbacks and the wins alike.",
+        "Recovery",
+        "HeartHandshake",
+    ),
+]
+
+# (circle_slug, display_handle)
+CIRCLE_MEMBERSHIPS_DATA = [
+    ("morning-hope", "BrightPath"),
+    ("morning-hope", "GraceWalker"),
+    ("morning-hope", "SteadySteps"),
+    ("morning-hope", "HopeAnchor"),
+    ("morning-hope", "GentleRiver"),
+    ("quiet-night", "QuietStrength"),
+    ("quiet-night", "BrightPath"),
+    ("quiet-night", "GraceWalker"),
+    ("healing-together", "SteadySteps"),
+    ("healing-together", "GentleRiver"),
+    ("healing-together", "HopeAnchor"),
+    ("healing-together", "BrightPath"),
+    ("healing-together", "QuietStrength"),
+]
+
+# (circle_slug, author_handle, body, minutes_ago)
+CIRCLE_MESSAGES_DATA = [
+    (
+        "morning-hope",
+        "BrightPath",
+        "Good morning, friends. Starting today with gratitude \u2014 I actually "
+        "slept right through the night.",
+        480,
+    ),
+    (
+        "morning-hope",
+        "GraceWalker",
+        "That is wonderful, BrightPath. Sleep changes everything. Wishing "
+        "everyone a gentle morning.",
+        420,
+    ),
+    (
+        "morning-hope",
+        "SteadySteps",
+        "Morning all. Heading out for a short walk before the heat sets in. "
+        "Small steps still count.",
+        300,
+    ),
+    (
+        "morning-hope",
+        "HopeAnchor",
+        "Cheering you on, SteadySteps \u2014 I will join you in spirit from my "
+        "kitchen.",
+        250,
+    ),
+    (
+        "morning-hope",
+        "GentleRiver",
+        "Needed this thread today. Thank you for the encouragement.",
+        90,
+    ),
+    (
+        "quiet-night",
+        "QuietStrength",
+        "Anyone else awake? The house is too quiet and my head will not switch "
+        "off.",
+        240,
+    ),
+    (
+        "quiet-night",
+        "BrightPath",
+        "I am here. A quiet podcast usually helps me drift off \u2014 you are "
+        "not alone tonight.",
+        220,
+    ),
+    (
+        "quiet-night",
+        "GraceWalker",
+        "Same here. A warm drink and some slow breathing. Rest well, both of "
+        "you.",
+        180,
+    ),
+    (
+        "quiet-night",
+        "QuietStrength",
+        "Thank you both. Just knowing someone else is up makes it feel lighter.",
+        120,
+    ),
+    (
+        "healing-together",
+        "SteadySteps",
+        "Physio was hard today but I finished the whole set. Counting it as a "
+        "win.",
+        360,
+    ),
+    (
+        "healing-together",
+        "GentleRiver",
+        "That is a big win. Proud of you.",
+        330,
+    ),
+    (
+        "healing-together",
+        "HopeAnchor",
+        "Rest well tonight \u2014 recovery is real work.",
+        150,
+    ),
+    (
+        "healing-together",
+        "BrightPath",
+        "Thank you for sharing. These updates keep me going on my own slow days.",
+        60,
+    ),
 ]
 
 
@@ -1189,6 +1336,53 @@ def seed(force: bool = False) -> None:
                 shared_open += 1
         db.commit()
 
+        # ------------------------------------------------------------------ #
+        # Live Healing Circles (Stage 4)
+        #
+        # Three themed real-time rooms, their memberships and a short starter
+        # conversation. The portal patient ("BrightPath") joins every room.
+        # ------------------------------------------------------------------ #
+        circles = {}
+        for slug, name, description, topic, icon in CIRCLES_DATA:
+            circle = HealingCircle(
+                slug=slug,
+                name=name,
+                description=description,
+                topic=topic,
+                icon=icon,
+            )
+            db.add(circle)
+            circles[slug] = circle
+        db.commit()
+        for circle in circles.values():
+            db.refresh(circle)
+
+        membership_count = 0
+        for slug, handle in CIRCLE_MEMBERSHIPS_DATA:
+            db.add(
+                CircleMembership(
+                    circle_id=circles[slug].id,
+                    patient_id=handle_to_patient[handle].id,
+                    joined_at=now - timedelta(days=14),
+                    last_read_at=now - timedelta(hours=2),
+                )
+            )
+            membership_count += 1
+        db.commit()
+
+        circle_message_count = 0
+        for slug, handle, body, minutes_ago in CIRCLE_MESSAGES_DATA:
+            db.add(
+                CircleMessage(
+                    circle_id=circles[slug].id,
+                    author_patient_id=handle_to_patient[handle].id,
+                    body=body,
+                    created_at=now - timedelta(minutes=minutes_ago),
+                )
+            )
+            circle_message_count += 1
+        db.commit()
+
         print("Seed complete.")
         print(f"  Users:        {len(DEMO_USERS) + 2} (all password {DEFAULT_PASSWORD!r})")
         for full_name, email, role in DEMO_USERS:
@@ -1225,6 +1419,10 @@ def seed(force: bool = False) -> None:
         print(
             f"  Mood check-ins: {mood_count} over the past week "
             f"({shared_open} shared & unacknowledged for the triage rail)"
+        )
+        print(
+            f"  Circles:      {len(CIRCLES_DATA)} live rooms, "
+            f"{membership_count} memberships, {circle_message_count} messages"
         )
     finally:
         db.close()

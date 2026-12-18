@@ -1038,3 +1038,90 @@ class StaffMoodAlertOut(BaseModel):
     patient_name: Optional[str] = None
     patient_mrn: Optional[str] = None
     model_config = ConfigDict(from_attributes=True)
+
+
+# --------------------------------------------------------------------------- #
+# Patient Community Platform (Stage 4): Live Healing Circles (real-time).
+#
+# A healing circle is a themed, real-time peer-support room. Joining requires an
+# opted-in ``CommunityProfile`` (so a patient is always pseudonymous inside),
+# and only members may read the room. As with every community surface, no
+# response here ever carries a real name, email, MRN or internal ``patient_id``
+# — only a ``display_handle`` / ``avatar_color``.
+# --------------------------------------------------------------------------- #
+class HealingCircleOut(BaseModel):
+    """A healing circle as listed in the portal, with live room metadata."""
+
+    id: int
+    slug: str
+    name: str
+    description: Optional[str] = None
+    topic: Optional[str] = None
+    icon: Optional[str] = None
+    is_active: bool = True
+    member_count: int = 0
+    message_count: int = 0
+    # Live presence: how many members are connected to the room right now.
+    online_count: int = 0
+    is_member: bool = False
+    last_message_preview: Optional[str] = None
+    last_message_at: Optional[datetime] = None
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CircleMessageCreate(BaseModel):
+    """Post a message into a circle over HTTP (the WebSocket alternative)."""
+
+    body: str = Field(..., min_length=1, max_length=2000)
+
+    @field_validator("body")
+    @classmethod
+    def _body_not_blank(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("body must not be blank")
+        return cleaned
+
+
+class CircleMessageOut(BaseModel):
+    """A single healing-circle message (pseudonymous)."""
+
+    id: int
+    circle_id: int
+    body: str
+    created_at: datetime
+    author_handle: str = "Anonymous"
+    author_avatar_color: AvatarColor = "slate"
+    is_mine: bool = False
+    # NOTE: author_patient_id is intentionally excluded.
+    model_config = ConfigDict(from_attributes=True)
+
+
+class CircleTypingIn(BaseModel):
+    """Optional client -> server signal that the member is typing.
+
+    Sent over the WebSocket as ``{"type": "typing"}``; modelled here so the
+    inbound event shape has a single, documented definition.
+    """
+
+    type: Literal["typing"] = "typing"
+
+
+class CircleSocketEvent(BaseModel):
+    """Envelope for every server -> client WebSocket event.
+
+    ``type`` is one of:
+
+    * ``ready``    — sent once, immediately after the socket is accepted
+      (carries the member's own handle/avatar and the current online count).
+    * ``presence`` — the online count changed (a member joined or left).
+    * ``message``  — a new message was posted to the room.
+    * ``typing``   — another member is composing a message.
+    """
+
+    type: Literal["ready", "presence", "message", "typing"]
+    circle_id: int
+    online_count: Optional[int] = None
+    handle: Optional[str] = None
+    avatar_color: Optional[AvatarColor] = None
+    message: Optional[CircleMessageOut] = None

@@ -709,3 +709,97 @@ class MoodCheckIn(Base):
             f"<MoodCheckIn id={self.id} patient_id={self.patient_id} "
             f"mood={self.mood!r} shared={self.shared_with_care_team}>"
         )
+
+
+# --------------------------------------------------------------------------- #
+# Patient Community Platform (Stage 4)
+#
+# Live "Healing Circles": real-time, pseudonymous group support. A patient joins
+# a themed circle (which requires an opted-in ``CommunityProfile``) and then
+# talks with the other members in a shared room. Messages are persisted and
+# fanned out instantly to every connected member over a WebSocket, and the room
+# shows live presence.
+#
+# As with every community surface, only the pseudonymous ``display_handle`` /
+# ``avatar_color`` are ever exposed — never a real name, email or MRN.
+# --------------------------------------------------------------------------- #
+class HealingCircle(Base):
+    """A themed, real-time peer-support room."""
+
+    __tablename__ = "healing_circles"
+
+    id = Column(Integer, primary_key=True, index=True)
+    slug = Column(String, unique=True, index=True, nullable=False)
+    name = Column(String, nullable=False)
+    description = Column(Text, nullable=True)
+    topic = Column(String, nullable=True)
+    icon = Column(String, nullable=True)
+    is_active = Column(Boolean, nullable=False, default=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    memberships = relationship(
+        "CircleMembership",
+        back_populates="circle",
+        cascade="all, delete-orphan",
+    )
+    messages = relationship(
+        "CircleMessage",
+        back_populates="circle",
+        cascade="all, delete-orphan",
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return f"<HealingCircle id={self.id} slug={self.slug!r}>"
+
+
+class CircleMembership(Base):
+    """A patient's membership in a healing circle (join gate + read state)."""
+
+    __tablename__ = "circle_memberships"
+    __table_args__ = (
+        UniqueConstraint("circle_id", "patient_id", name="uq_circle_membership"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    circle_id = Column(
+        Integer, ForeignKey("healing_circles.id"), nullable=False, index=True
+    )
+    patient_id = Column(
+        Integer, ForeignKey("patients.id"), nullable=False, index=True
+    )
+    # When the member last read the room; ``None`` means "never opened".
+    last_read_at = Column(DateTime, nullable=True)
+    joined_at = Column(DateTime, default=utcnow, nullable=False)
+
+    circle = relationship("HealingCircle", back_populates="memberships")
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return (
+            f"<CircleMembership id={self.id} circle_id={self.circle_id} "
+            f"patient_id={self.patient_id}>"
+        )
+
+
+class CircleMessage(Base):
+    """A single real-time message posted into a healing circle."""
+
+    __tablename__ = "circle_messages"
+
+    id = Column(Integer, primary_key=True, index=True)
+    circle_id = Column(
+        Integer, ForeignKey("healing_circles.id"), nullable=False, index=True
+    )
+    author_patient_id = Column(
+        Integer, ForeignKey("patients.id"), nullable=False, index=True
+    )
+    body = Column(Text, nullable=False)
+    is_hidden = Column(Boolean, nullable=False, default=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False, index=True)
+
+    circle = relationship("HealingCircle", back_populates="messages")
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return (
+            f"<CircleMessage id={self.id} circle_id={self.circle_id} "
+            f"author_patient_id={self.author_patient_id}>"
+        )

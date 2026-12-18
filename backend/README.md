@@ -24,6 +24,10 @@ encounters, vitals, prescriptions, lab orders, appointments and a mix of paid /
 unpaid invoices. The patient login `patient@hospital.local` is linked to its own
 chart so the patient portal (including Billing) has data to display.
 
+It also seeds the community side of the portal: support lounges and posts, the
+Stage 3 mood check-in history, and three **live healing circles** with their
+memberships and starter conversations.
+
 ## Tests
 
 ```powershell
@@ -110,5 +114,67 @@ care-team thread via `POST /messages/conversations` (`{ "patient_id": … }`), s
 a clinician can reach out straight from a mood alert. Patient-facing check-in
 data is always self-scoped; the staff view carries the patient identity because
 clinical roles legitimately need it to follow up.
+
+## Live Healing Circles (Patient Community Platform, Stage 4)
+
+Themed, real-time peer-support rooms (`routers/circles.py`). A patient browses
+the rooms, joins the ones they want, and then talks with everyone else in the
+room live — messages, presence ("who is here now") and typing indicators all
+arrive over a single WebSocket.
+
+| Method | Path | Roles | Purpose |
+| ------ | ---- | ----- | ------- |
+| `GET`    | `/portal/circles` | patient | List the circles with member / message counts, live `online_count`, `is_member` and a last-message preview |
+| `GET`    | `/portal/circles/{id}` | patient | A single circle's metadata |
+| `POST`   | `/portal/circles/{id}/join` | patient | Join a circle (idempotent; opt-in required) |
+| `DELETE` | `/portal/circles/{id}/join` | patient | Leave a circle (idempotent) |
+| `GET`    | `/portal/circles/{id}/messages` | patient (member) | Read the room history, oldest first (`?limit=1..500`) |
+| `POST`   | `/portal/circles/{id}/messages` | patient (member) | Post a message; broadcast to every member connected over a socket |
+| `WS`     | `/portal/circles/{id}/ws?token=…` | patient (member) | The live room |
+
+### Access rules
+
+Every circle route is patient-only and the access contract is enforced in the
+router, not just the UI:
+
+* **Opt-in is required to join.** A patient must have an opted-in
+  `CommunityProfile` (a display handle + accepted guidelines) to join a circle;
+  the circle *list* stays browsable so someone can see what is on offer.
+* **Membership is required to read or post.** A non-member gets `403`, an
+  unknown or inactive circle gets `404`. Leaving revokes access immediately.
+* **Only a handle is ever exposed.** No response carries a real name, email,
+  MRN or internal `patient_id` — only `author_handle` / `author_avatar_color`.
+
+### The live room (WebSocket)
+
+The bearer token travels as a `token` query parameter, because browsers cannot
+set an `Authorization` header on a WebSocket. Authentication and authorisation
+happen **before** the socket is accepted; a rejected connection therefore fails
+the handshake (the ASGI server reports it as an HTTP 403, which the browser
+surfaces as close code `1006`).
+
+Server → client events (see `schemas.CircleSocketEvent`):
+
+| `type` | Payload | Meaning |
+| ------ | ------- | ------- |
+| `ready` | `handle`, `avatar_color`, `online_count` | Sent once, right after the socket is accepted |
+| `presence` | `online_count` | A member joined or left the room |
+| `message` | `message` (a `CircleMessageOut`) | A new message was posted to the room |
+| `typing` | `handle`, `avatar_color` | Another member is composing a message |
+
+Client → server frames are `{"type": "message", "body": "…"}` and
+`{"type": "typing"}`. Malformed JSON and blank bodies are ignored rather than
+closing the socket.
+
+Presence is tracked by an in-process hub (`CircleHub`) holding one outbox queue
+per connection. Because all socket handling runs on the single uvicorn event
+loop, hub mutations are atomic and no lock is required. **This means presence is
+per-process**: running multiple uvicorn workers would report partial counts, and
+a multi-worker deployment should swap the hub for Redis pub/sub.
+
+Posting over REST (`POST /portal/circles/{id}/messages`) fans the message out to
+every connected socket too, so the two transports always agree. The React client
+prefers the socket and falls back to REST when it is offline.
+
 
 
