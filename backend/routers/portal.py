@@ -10,10 +10,12 @@ Every endpoint here:
 from datetime import datetime, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
+import audit
 import billing
+import fhir
 import schemas
 from auth import require_patient
 from database import get_db
@@ -368,3 +370,38 @@ def verify_my_payment(
         invoice_status=invoice.status if invoice is not None else "unpaid",
         flutterwave_tx_id=payment.flutterwave_tx_id,
     )
+
+
+# --------------------------------------------------------------------------- #
+# Portable health record (FHIR R4 export)
+#
+# Critical ethics rule: the patient-facing bundle is hard-filtered — clinical
+# notes marked ``is_confidential`` are omitted entirely and only laboratory
+# results that staff have explicitly released (``released_to_patient_at``) are
+# included. This filtering happens server-side; it is never left to the UI.
+# --------------------------------------------------------------------------- #
+@router.get("/fhir")
+def export_my_fhir(
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_patient),
+):
+    """Export the caller's own chart as a strictly filtered FHIR R4 Bundle."""
+    patient = _linked_patient(db, current_user)
+    bundle = fhir.build_patient_bundle(
+        db,
+        patient,
+        include_confidential=False,
+        only_released=True,
+    )
+    audit.log_audit_event(
+        db,
+        current_user,
+        audit.EXPORT_FHIR,
+        target_type="patient",
+        target_id=patient.id,
+        patient_id=patient.id,
+        request=request,
+        details={"format": "fhir-r4", "scope": "portal"},
+    )
+    return bundle

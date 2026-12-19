@@ -31,6 +31,7 @@ from fastapi import (
     Depends,
     HTTPException,
     Query,
+    Request,
     WebSocket,
     WebSocketDisconnect,
     WebSocketException,
@@ -39,8 +40,9 @@ from fastapi import (
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+import audit
 import schemas
-from auth import decode_access_token, require_patient
+from auth import SUPER_ADMIN_ROLES, decode_access_token, require_patient, require_roles
 from database import get_db
 from models import (
     CircleMembership,
@@ -54,6 +56,9 @@ from models import (
 from routers.portal import _linked_patient
 
 portal_router = APIRouter(prefix="/portal/circles", tags=["circles"])
+# Staff moderation surface (super-admin/admin only).
+staff_router = APIRouter(prefix="/circles", tags=["circles"])
+_staff_guard = require_roles(*SUPER_ADMIN_ROLES)
 
 PREVIEW_LENGTH = 80
 _ANONYMOUS_HANDLE = "Anonymous"
@@ -474,6 +479,47 @@ def post_message(
     message = _persist_message(db, circle, patient, payload.body)
     hub.broadcast(circle.id, _message_event(circle.id, message, profile))
     return _serialize_messages(db, [message], patient.id)[0]
+
+
+# --------------------------------------------------------------------------- #
+# Staff moderation (super-admin / admin). Hiding a message is a "soft delete":
+# the row is kept for the audit trail but excluded from every room listing.
+# --------------------------------------------------------------------------- #
+@staff_router.post(
+    "/messages/{message_id}/hide",
+    response_model=schemas.ModeratedCircleMessageOut,
+)
+def hide_circle_message(
+    message_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(_staff_guard),
+):
+    """Hide a healing-circle message and record a HIDE_CIRCLE_MESSAGE event."""
+    message = db.get(CircleMessage, message_id)
+    if message is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Message not found"
+        )
+
+    message.is_hidden = True
+    db.commit()
+    db.refresh(message)
+
+    audit.log_audit_event(
+        db,
+        current_user,
+        audit.HIDE_CIRCLE_MESSAGE,
+        target_type="circle_message",
+        target_id=message.id,
+        request=request,
+        details={"circle_id": message.circle_id},
+    )
+    return schemas.ModeratedCircleMessageOut(
+        message_id=message.id,
+        circle_id=message.circle_id,
+        is_hidden=bool(message.is_hidden),
+    )
 
 
 # --------------------------------------------------------------------------- #

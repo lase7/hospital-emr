@@ -19,10 +19,12 @@ import PortalCommunity from './pages/PortalCommunity'
 import PortalCircles from './pages/PortalCircles'
 import PortalMessages from './pages/PortalMessages'
 import PortalBilling from './pages/PortalBilling'
+import PortalPrivacy from './pages/PortalPrivacy'
 import PortalProfile from './pages/PortalProfile'
 import StaffMessages from './pages/StaffMessages'
 import StaffAppointments from './pages/StaffAppointments'
 import StaffBilling from './pages/StaffBilling'
+import StaffAuditLog from './pages/StaffAuditLog'
 import NotFound from './pages/NotFound'
 
 /** Send each role to its natural landing page. */
@@ -133,6 +135,14 @@ export default function App() {
                   </RoleGuard>
                 }
               />
+              <Route
+                path="/portal/privacy"
+                element={
+                  <RoleGuard permission="viewPatientPortal">
+                    <PortalPrivacy />
+                  </RoleGuard>
+                }
+              />
 
               {/* Staff appointments board. */}
               <Route
@@ -192,6 +202,14 @@ export default function App() {
                 element={
                   <RoleGuard permission="manageUsers">
                     <AdminUsers />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/audit"
+                element={
+                  <RoleGuard permission="viewAuditLog">
+                    <StaffAuditLog />
                   </RoleGuard>
                 }
               />

@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
-import { CheckCircle2, FlaskConical, Plus, X } from 'lucide-react'
+import { CheckCircle2, FlaskConical, Plus, Share2, X } from 'lucide-react'
 import api, { getErrorMessage } from '../api/client'
 import Modal from '../components/Modal'
 import { useAuth } from '../context/AuthContext'
 import { can } from '../lib/roles'
-import { formatDateTime } from '../lib/format'
+import { formatDate, formatDateTime } from '../lib/format'
 import {
   Alert,
   Badge,
@@ -345,6 +345,19 @@ export default function LabQueue() {
     load()
   }
 
+  async function handleRelease(order) {
+    setError('')
+    try {
+      const { data } = await api.post(`/lab/${order.id}/release`)
+      setBanner(
+        `Result for ${data.test_name} released to the patient's portal record.`,
+      )
+      load()
+    } catch (err) {
+      setError(getErrorMessage(err))
+    }
+  }
+
   return (
     <div className="animate-fade-in space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
@@ -469,18 +482,39 @@ export default function LabQueue() {
                     </td>
                     <td className="px-5 py-3 text-xs text-slate-500">
                       {formatDateTime(order.completed_at)}
+                      {order.released_to_patient_at ? (
+                        <span className="mt-1 block">
+                          <Badge tone="blue">
+                            Released {formatDate(order.released_to_patient_at)}
+                          </Badge>
+                        </span>
+                      ) : null}
                     </td>
                     <td className="px-5 py-3 text-right">
-                      {order.status === 'pending' && canResult ? (
-                        <button
-                          type="button"
-                          onClick={() => setResultOrder(order)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          Enter result
-                        </button>
-                      ) : null}
+                      <div className="inline-flex items-center gap-2">
+                        {order.status === 'pending' && canResult ? (
+                          <button
+                            type="button"
+                            onClick={() => setResultOrder(order)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+                          >
+                            <CheckCircle2 className="h-3.5 w-3.5" />
+                            Enter result
+                          </button>
+                        ) : null}
+                        {order.status === 'completed' &&
+                        !order.released_to_patient_at &&
+                        canResult ? (
+                          <button
+                            type="button"
+                            onClick={() => handleRelease(order)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-brand-300 bg-brand-50 px-3 py-1.5 text-xs font-medium text-brand-700 transition hover:bg-brand-100"
+                          >
+                            <Share2 className="h-3.5 w-3.5" />
+                            Release
+                          </button>
+                        ) : null}
+                      </div>
                     </td>
                   </tr>
                 ))}

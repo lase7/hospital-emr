@@ -48,6 +48,13 @@ For Stage 5 (safe, real-time private messaging) the portal patient has blocked
 one community peer, so the messaging inbox's "Blocked peers" panel has a
 realistic entry and the mutual-block guard is demonstrable out of the box. Live
 delivery itself needs no seed data — it is driven by the ``/ws/messages`` socket.
+
+For Security & Compliance the database is seeded with a handful of realistic
+audit events (chart views, a released lab, an FHIR export and a confidentiality
+toggle) so the staff Audit Log table and the patient's "Who Accessed My Chart"
+view are populated immediately. One demo encounter is flagged confidential and
+completed lab results carry a ``released_to_patient_at`` stamp, so the patient
+FHIR export's ethics filter is also demonstrable out of the box.
 """
 import argparse
 from datetime import date, timedelta
@@ -56,6 +63,7 @@ from auth import hash_password
 from database import Base, SessionLocal, engine
 from models import (
     Appointment,
+    AuditLog,
     CircleMembership,
     CircleMessage,
     CommunityPost,
@@ -897,7 +905,8 @@ def seed(force: bool = False) -> None:
         ]
 
         lab_order_count = 0
-        for (
+        confidential_encounter_id = None
+        for encounter_index, (
             patient,
             days_ago,
             complaint,
@@ -906,8 +915,11 @@ def seed(force: bool = False) -> None:
             vitals_data,
             rxs,
             labs,
-        ) in encounters_spec:
+        ) in enumerate(encounters_spec):
             visit_date = now - timedelta(days=days_ago)
+            # Flag the very first encounter as confidential so the patient FHIR
+            # export's ethics filter is demonstrable straight away.
+            is_confidential = encounter_index == 0
             encounter = Encounter(
                 patient_id=patient.id,
                 doctor_id=doctor.id,
@@ -916,10 +928,13 @@ def seed(force: bool = False) -> None:
                 diagnosis=diagnosis,
                 notes=f"Seen by Dr. Evelyn Stone. Follow-up as needed. ({diagnosis})",
                 status=enc_status,
+                is_confidential=is_confidential,
             )
             db.add(encounter)
             db.commit()
             db.refresh(encounter)
+            if is_confidential:
+                confidential_encounter_id = encounter.id
 
             db.add(
                 Vitals(
@@ -956,6 +971,9 @@ def seed(force: bool = False) -> None:
                         is_abnormal=abnormal,
                         completed_by=lab_tech.id if completed else None,
                         completed_at=visit_date + timedelta(hours=3) if completed else None,
+                        released_to_patient_at=(
+                            visit_date + timedelta(hours=4) if completed else None
+                        ),
                         created_at=visit_date + timedelta(minutes=20),
                     )
                 )
@@ -1425,6 +1443,86 @@ def seed(force: bool = False) -> None:
             )
         db.commit()
 
+        # ------------------------------------------------------------------ #
+        # Security & Compliance: audit trail
+        #
+        # Seed a handful of realistic access events so the staff Audit Log table
+        # and the patient portal's "Who Accessed My Chart" view are populated
+        # the moment the app starts.
+        # ------------------------------------------------------------------ #
+        portal_patient = next(p for p in patients if p.user_id == patient_user.id)
+        audit_entries = [
+            (
+                users["doctor"],
+                "VIEW_PATIENT_CHART",
+                "patient",
+                str(portal_patient.id),
+                portal_patient.id,
+                "10.0.0.12",
+                {"context": "chart open"},
+            ),
+            (
+                users["nurse"],
+                "VIEW_PATIENT_CHART",
+                "patient",
+                str(portal_patient.id),
+                portal_patient.id,
+                "10.0.0.31",
+                {"context": "triage review"},
+            ),
+            (
+                users["lab_tech"],
+                "RELEASE_LAB_RESULT",
+                "lab_order",
+                None,
+                portal_patient.id,
+                "10.0.0.44",
+                {"test_name": "CBC"},
+            ),
+            (
+                users["doctor"],
+                "EXPORT_FHIR",
+                "patient",
+                str(portal_patient.id),
+                portal_patient.id,
+                "10.0.0.12",
+                {"format": "fhir-r4", "scope": "staff"},
+            ),
+            (
+                users["doctor"],
+                "TOGGLE_CONFIDENTIAL",
+                "encounter",
+                str(confidential_encounter_id),
+                patients[0].id,
+                "10.0.0.12",
+                {"is_confidential": True},
+            ),
+        ]
+        for offset, (
+            actor,
+            action,
+            target_type,
+            target_id,
+            patient_id,
+            ip,
+            details,
+        ) in enumerate(audit_entries):
+            db.add(
+                AuditLog(
+                    actor_user_id=actor.id,
+                    actor_name=actor.full_name,
+                    actor_role=actor.role,
+                    action=action,
+                    target_type=target_type,
+                    target_id=target_id,
+                    patient_id=patient_id,
+                    ip_address=ip,
+                    details=details,
+                    created_at=now - timedelta(hours=offset + 1),
+                )
+            )
+        db.commit()
+
         print("Seed complete.")
         print(f"  Users:        {len(DEMO_USERS) + 2} (all password {DEFAULT_PASSWORD!r})")
         for full_name, email, role in DEMO_USERS:
@@ -1444,6 +1542,7 @@ def seed(force: bool = False) -> None:
         print(f"  Appointments: {len(appointments_spec)}")
         print(f"  Inventory:    {len(INVENTORY_DATA)} items ({sum(1 for i in inventory.values() if i.is_low_stock)} low stock)")
         print(f"  Lab orders:   {lab_order_count}")
+        print(f"  Audit events: {len(audit_entries)} (staff log + patient access log)")
         print(f"  Invoices:     {invoice_count} ({sum(1 for i in invoices_spec if i[3] == 'unpaid')} unpaid, {payment_count} paid)")
         print(f"  Scriptures:   {len(SCRIPTURES_DATA)} across healing/peace/strength/hope/gratitude")
         print(f"  Prayers:      {prayer_count} requests ({sum(1 for r in PRAYER_REQUESTS_DATA if r[3] == 'prayed_for')} prayed for)")

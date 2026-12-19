@@ -122,6 +122,7 @@ class EncounterOut(EncounterBase):
     id: int
     doctor_id: int
     visit_date: datetime
+    is_confidential: bool = False
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -302,6 +303,7 @@ class LabOrderOut(BaseModel):
     is_abnormal: bool = False
     completed_by: Optional[int] = None
     completed_at: Optional[datetime] = None
+    released_to_patient_at: Optional[datetime] = None
     created_at: datetime
     patient_name: Optional[str] = None
     patient_mrn: Optional[str] = None
@@ -1206,3 +1208,92 @@ class UnreadCountOut(BaseModel):
     """
 
     unread_count: int = 0
+
+
+# --------------------------------------------------------------------------- #
+# Security & Compliance: audit trail + staff moderation
+#
+# Every sensitive action is recorded as an AuditLog. The staff view is
+# hospital-wide (with the patient identity attached for follow-up), whereas a
+# patient's "Who Accessed My Chart" view is self-scoped and never carries
+# another patient's identity.
+# --------------------------------------------------------------------------- #
+AuditAction = Literal[
+    "VIEW_PATIENT_CHART",
+    "RELEASE_LAB_RESULT",
+    "TOGGLE_CONFIDENTIAL",
+    "MODERATE_COMMUNITY_POST",
+    "HIDE_CIRCLE_MESSAGE",
+    "EXPORT_FHIR",
+]
+
+
+class AuditLogOut(BaseModel):
+    """A single audit-trail row (staff view - includes the patient identity)."""
+
+    id: int
+    actor_user_id: Optional[int] = None
+    actor_name: Optional[str] = None
+    actor_role: Optional[str] = None
+    action: str
+    target_type: Optional[str] = None
+    target_id: Optional[str] = None
+    patient_id: Optional[int] = None
+    patient_name: Optional[str] = None
+    patient_mrn: Optional[str] = None
+    ip_address: Optional[str] = None
+    details: Optional[Dict[str, object]] = None
+    created_at: datetime
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PortalAccessLogOut(BaseModel):
+    """One "who accessed my chart" entry - no other patient's identity."""
+
+    id: int
+    actor_name: Optional[str] = None
+    actor_role: Optional[str] = None
+    action: str
+    target_type: Optional[str] = None
+    created_at: datetime
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ModeratePostIn(BaseModel):
+    """Staff moderation decision for a community post."""
+
+    is_hidden: bool = True
+    reason: Optional[str] = Field(None, max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _clean_reason(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
+class ModeratedPostOut(BaseModel):
+    """Result of hiding/unhiding a community post."""
+
+    post_id: int
+    is_hidden: bool
+    action: str = "MODERATE_COMMUNITY_POST"
+    status: str = "ok"
+
+
+class ModeratedCircleMessageOut(BaseModel):
+    """Result of hiding a healing-circle message."""
+
+    message_id: int
+    circle_id: int
+    is_hidden: bool
+    action: str = "HIDE_CIRCLE_MESSAGE"
+    status: str = "ok"
+
+
+class EncounterConfidentialityUpdate(BaseModel):
+    """Staff toggle for a clinical note's confidentiality."""
+
+    is_confidential: bool

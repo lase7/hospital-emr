@@ -10,6 +10,7 @@ import {
   Pill,
   Radio,
   Receipt,
+  ShieldCheck,
   UserCog,
   UserRound,
   Users,
@@ -30,6 +31,7 @@ export const NAV_ITEMS = [
   { to: '/portal/circles', label: 'Healing Circles', icon: Radio, group: 'portal', permission: 'viewPatientPortal' },
   { to: '/portal/messages', label: 'Messages', icon: MessagesSquare, group: 'portal', permission: 'viewPatientPortal', badgeKey: 'messages' },
   { to: '/portal/billing', label: 'Billing', icon: Receipt, group: 'portal', permission: 'viewPatientPortal' },
+  { to: '/portal/privacy', label: 'Privacy & Access', icon: ShieldCheck, group: 'portal', permission: 'viewPatientPortal' },
   { to: '/portal/profile', label: 'My Profile', icon: UserRound, group: 'portal', permission: 'viewPatientPortal' },
   // Staff console.
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, end: true, group: 'clinical', permission: 'viewStaffDashboard' },
@@ -40,6 +42,7 @@ export const NAV_ITEMS = [
   { to: '/pharmacy', label: 'Pharmacy', icon: Pill, group: 'operations', permission: 'viewPharmacy' },
   { to: '/inventory', label: 'Inventory', icon: Package, group: 'operations', permission: 'viewInventory' },
   { to: '/billing', label: 'Billing', icon: Receipt, group: 'operations', permission: 'viewBilling' },
+  { to: '/audit', label: 'Audit Log', icon: ShieldCheck, group: 'operations', permission: 'viewAuditLog' },
   { to: '/users', label: 'User Management', icon: UserCog, group: 'operations', permission: 'manageUsers' },
 ]
 

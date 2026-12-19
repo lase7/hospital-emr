@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 
 from sqlalchemy import (
+    JSON,
     Boolean,
     Column,
     Date,
@@ -98,6 +99,9 @@ class Encounter(Base):
     notes = Column(Text, nullable=True)
     # status in {"open", "closed"}
     status = Column(String, nullable=False, default="open")
+    # When True this clinical note is confidential: it is hidden from the
+    # patient-facing FHIR export (staff can still toggle it back).
+    is_confidential = Column(Boolean, nullable=False, default=False)
 
     patient = relationship("Patient", back_populates="encounters")
     doctor = relationship("User", back_populates="encounters")
@@ -224,6 +228,9 @@ class LabOrder(Base):
     is_abnormal = Column(Boolean, nullable=False, default=False)
     completed_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     completed_at = Column(DateTime, nullable=True)
+    # A completed result is only visible to the patient once staff have
+    # explicitly released it (``released_to_patient_at`` is stamped).
+    released_to_patient_at = Column(DateTime, nullable=True)
     created_at = Column(DateTime, default=utcnow, nullable=False)
 
     encounter = relationship("Encounter", back_populates="lab_orders")
@@ -852,4 +859,50 @@ class PeerBlock(Base):
         return (
             f"<PeerBlock id={self.id} blocker={self.blocker_patient_id} "
             f"blocked={self.blocked_patient_id}>"
+        )
+
+
+
+# --------------------------------------------------------------------------- #
+# Security & Compliance: audit trail
+#
+# Every sensitive action (viewing a chart, releasing a lab, toggling clinical
+# confidentiality, moderating community content, exporting FHIR) is recorded as
+# an immutable ``AuditLog`` row. Staff can review the whole trail; a patient can
+# see "Who Accessed My Chart" for their own record only.
+# --------------------------------------------------------------------------- #
+class AuditLog(Base):
+    """An immutable record of one sensitive action in the EMR."""
+
+    __tablename__ = "audit_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    # Who performed the action (a user, almost always staff).
+    actor_user_id = Column(
+        Integer, ForeignKey("users.id"), nullable=True, index=True
+    )
+    # Denormalised actor identity so the log survives account deletion / renaming.
+    actor_name = Column(String, nullable=True)
+    actor_role = Column(String, nullable=True, index=True)
+    # The action code (e.g. ``VIEW_PATIENT_CHART``, ``RELEASE_LAB_RESULT``).
+    action = Column(String, nullable=False, index=True)
+    # The affected resource, e.g. ``patient`` / ``lab_order`` / ``post``.
+    target_type = Column(String, nullable=True)
+    target_id = Column(String, nullable=True)
+    # The chart the action touched (drives the patient "Who Accessed My Chart" view).
+    patient_id = Column(
+        Integer, ForeignKey("patients.id"), nullable=True, index=True
+    )
+    ip_address = Column(String, nullable=True)
+    # Free-form structured context (never PHI-bearing by convention).
+    details = Column(JSON, nullable=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False, index=True)
+
+    actor = relationship("User", foreign_keys=[actor_user_id])
+    patient = relationship("Patient")
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return (
+            f"<AuditLog id={self.id} action={self.action!r} "
+            f"actor={self.actor_name!r} patient_id={self.patient_id}>"
         )

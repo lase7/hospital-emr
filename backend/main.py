@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from database import init_db
 from routers import (
     appointments,
+    audit,
     auth,
     check_ins,
     circles,
@@ -55,6 +56,7 @@ app.include_router(pharmacy.router)
 app.include_router(inventory.router)
 app.include_router(portal.router)
 app.include_router(community.router)
+app.include_router(community.staff_router)
 app.include_router(scriptural_healing.portal_router)
 app.include_router(scriptural_healing.staff_router)
 app.include_router(messaging.portal_router)
@@ -63,6 +65,8 @@ app.include_router(messaging.ws_router)
 app.include_router(check_ins.portal_router)
 app.include_router(check_ins.staff_router)
 app.include_router(circles.portal_router)
+app.include_router(circles.staff_router)
 app.include_router(appointments.router)
 app.include_router(invoices.router)
 app.include_router(payments.router)
+app.include_router(audit.router)

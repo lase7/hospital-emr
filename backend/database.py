@@ -32,3 +32,41 @@ def init_db() -> None:
     import models  # noqa: F401  ensures every table is registered
 
     Base.metadata.create_all(bind=engine)
+    _apply_light_migrations()
+
+
+def _apply_light_migrations() -> None:
+    """Add columns introduced after a database was first created.
+
+    ``create_all`` only creates missing *tables*; it never alters existing ones.
+    On SQLite we can cheaply add the handful of new columns this app introduced
+    (security & compliance: ``encounters.is_confidential`` and
+    ``lab_orders.released_to_patient_at``) so an existing ``emr.db`` keeps
+    working without a full reseed.
+    """
+    if not DATABASE_URL.startswith("sqlite"):
+        return
+
+    from sqlalchemy import text
+
+    additions = {
+        "encounters": {
+            "is_confidential": "BOOLEAN NOT NULL DEFAULT 0",
+        },
+        "lab_orders": {
+            "released_to_patient_at": "DATETIME",
+        },
+    }
+    with engine.begin() as conn:
+        for table, columns in additions.items():
+            existing = {
+                row[1] for row in conn.execute(text(f"PRAGMA table_info({table})"))
+            }
+            if not existing:
+                # Table does not exist yet (fresh DB already created above).
+                continue
+            for column, ddl in columns.items():
+                if column not in existing:
+                    conn.execute(
+                        text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+                    )

@@ -7,8 +7,11 @@ import {
   BadgeCheck,
   CalendarDays,
   ClipboardList,
+  Download,
   Droplet,
   FilePlus2,
+  Lock,
+  LockOpen,
   Phone,
   Pill,
   Plus,
@@ -26,6 +29,7 @@ import VitalTrendChart from '../components/VitalTrendChart'
 import { VitalFlagList, VitalReadingBadge, VitalSeverityBadge } from '../components/VitalSafetyBadge'
 import { useAuth } from '../context/AuthContext'
 import { can } from '../lib/roles'
+import { downloadJson } from '../lib/audit'
 import { metricSeverity, recordSeverity, severityForField } from '../lib/vitals'
 import { calculateAge, formatDate, formatDateTime, hasAllergies, initials, patientName } from '../lib/format'
 
@@ -74,6 +78,9 @@ export default function PatientChart() {
   const canManageEncounter = can(user?.role, 'manageEncounters')
   const canViewVitals = can(user?.role, 'viewVitals')
   const canViewPrescriptions = can(user?.role, 'viewPrescriptions')
+  // Exporting the chart / flagging a note confidential is a clinical action.
+  const canExportFhir = can(user?.role, 'viewPatients')
+  const canManageConfidentiality = canManageEncounter
 
   const [patient, setPatient] = useState(null)
   const [encounters, setEncounters] = useState([])
@@ -81,6 +88,8 @@ export default function PatientChart() {
   const [rxByEncounter, setRxByEncounter] = useState({})
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const [banner, setBanner] = useState('')
+  const [exporting, setExporting] = useState(false)
 
   const [encounterModal, setEncounterModal] = useState(false)
   const [vitalsModalEncounter, setVitalsModalEncounter] = useState(null)
@@ -137,6 +146,37 @@ export default function PatientChart() {
     loadChart()
   }, [loadChart])
 
+  async function handleExportFhir() {
+    setExporting(true)
+    setBanner('')
+    try {
+      const { data } = await api.get(`/patients/${patientId}/fhir`)
+      downloadJson(data, `${patient?.mrn ?? 'patient'}.fhir.json`)
+      setBanner('FHIR R4 bundle exported (the read is recorded in the audit log).')
+    } catch (err) {
+      setError(getErrorMessage(err))
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  async function handleToggleConfidentiality(encounter) {
+    setBanner('')
+    try {
+      const { data } = await api.post(`/encounters/${encounter.id}/confidentiality`, {
+        is_confidential: !encounter.is_confidential,
+      })
+      setBanner(
+        data.is_confidential
+          ? 'Encounter marked confidential (hidden from the patient record).'
+          : 'Encounter confidentiality removed.',
+      )
+      await loadChart()
+    } catch (err) {
+      setError(getErrorMessage(err))
+    }
+  }
+
   // Flatten all vitals across encounters, newest first.
   const vitalsHistory = useMemo(() => {
     return encounters
@@ -183,8 +223,19 @@ export default function PatientChart() {
           <ArrowLeft className="h-4 w-4" />
           Patient Directory
         </button>
-        {canManageEncounter ? (
           <div className="flex flex-wrap items-center gap-2">
+          {canExportFhir ? (
+            <button
+              type="button"
+              onClick={handleExportFhir}
+              disabled={exporting}
+              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 shadow-sm transition hover:bg-slate-50 disabled:opacity-60"
+            >
+              <Download className="h-4 w-4" />
+              {exporting ? 'Exporting…' : 'Export FHIR'}
+            </button>
+          ) : null}
+          {canManageEncounter ? (
             <button
               type="button"
               onClick={() => setEncounterModal(true)}
@@ -193,10 +244,11 @@ export default function PatientChart() {
               <FilePlus2 className="h-4 w-4" />
               Log Encounter
             </button>
-          </div>
         ) : null}
+        </div>
       </div>
 
+      {banner ? <Alert tone="green">{banner}</Alert> : null}
       {error ? <Alert tone="red">{error}</Alert> : null}
 
       {/* Chart header */}
@@ -314,8 +366,10 @@ export default function PatientChart() {
                     vitals={vitalsByEncounter[enc.id] ?? []}
                     prescriptions={rxByEncounter[enc.id] ?? []}
                     canManage={canManageEncounter}
+                    canManageConfidentiality={canManageConfidentiality}
                     onAddVitals={() => setVitalsModalEncounter(enc)}
                     onAddPrescription={() => setRxModalEncounter(enc)}
+                    onToggleConfidential={() => handleToggleConfidentiality(enc)}
                   />
                 ))}
               </ul>
@@ -467,8 +521,10 @@ function EncounterCard({
   vitals,
   prescriptions,
   canManage,
+  canManageConfidentiality,
   onAddVitals,
   onAddPrescription,
+  onToggleConfidential,
 }) {
   const latest = vitals[0]
   return (
@@ -481,6 +537,12 @@ function EncounterCard({
               {formatDateTime(encounter.visit_date)}
             </span>
             <StatusBadge status={encounter.status} />
+            {encounter.is_confidential ? (
+              <Badge tone="amber">
+                <Lock className="h-3 w-3" />
+                Confidential
+              </Badge>
+            ) : null}
           </div>
           <p className="mt-1.5 text-sm text-slate-600">
             <span className="font-medium text-slate-500">Complaint:</span>{' '}
@@ -496,24 +558,51 @@ function EncounterCard({
             </p>
           ) : null}
         </div>
-        {canManage ? (
+        {canManage || canManageConfidentiality ? (
           <div className="flex shrink-0 gap-2">
-            <button
-              type="button"
-              onClick={onAddVitals}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:border-brand-300 hover:text-brand-700"
-            >
-              <Activity className="h-3.5 w-3.5" />
-              Vitals
-            </button>
-            <button
-              type="button"
-              onClick={onAddPrescription}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:border-brand-300 hover:text-brand-700"
-            >
-              <Pill className="h-3.5 w-3.5" />
-              Rx
-            </button>
+            {canManageConfidentiality ? (
+              <button
+                type="button"
+                onClick={onToggleConfidential}
+                title={
+                  encounter.is_confidential
+                    ? 'Remove confidentiality'
+                    : 'Mark as confidential (hidden from patient record)'
+                }
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                  encounter.is_confidential
+                    ? 'border-amber-300 bg-amber-50 text-amber-700 hover:bg-amber-100'
+                    : 'border-slate-300 text-slate-600 hover:border-brand-300 hover:text-brand-700'
+                }`}
+              >
+                {encounter.is_confidential ? (
+                  <LockOpen className="h-3.5 w-3.5" />
+                ) : (
+                  <Lock className="h-3.5 w-3.5" />
+                )}
+                {encounter.is_confidential ? 'Unlock' : 'Confidential'}
+              </button>
+            ) : null}
+            {canManage ? (
+              <>
+                <button
+                  type="button"
+                  onClick={onAddVitals}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:border-brand-300 hover:text-brand-700"
+                >
+                  <Activity className="h-3.5 w-3.5" />
+                  Vitals
+                </button>
+                <button
+                  type="button"
+                  onClick={onAddPrescription}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:border-brand-300 hover:text-brand-700"
+                >
+                  <Pill className="h-3.5 w-3.5" />
+                  Rx
+                </button>
+              </>
+            ) : null}
           </div>
         ) : null}
       </div>

@@ -17,12 +17,13 @@ Privacy contract (enforced here, not just in the UI):
 """
 from typing import Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+import audit
 import schemas
-from auth import require_patient
+from auth import SUPER_ADMIN_ROLES, require_patient, require_roles
 from database import get_db
 from models import (
     CommunityPost,
@@ -37,6 +38,9 @@ from models import (
 from routers.portal import _linked_patient
 
 router = APIRouter(prefix="/portal/community", tags=["community"])
+# Staff/chaplaincy moderation surface (super-admin/admin only).
+staff_router = APIRouter(prefix="/community", tags=["community"])
+_staff_guard = require_roles(*SUPER_ADMIN_ROLES)
 
 # Fixed order so reaction payloads are always deterministic and complete.
 REACTION_TYPES = ("strength", "praying", "celebrating")
@@ -509,3 +513,40 @@ def report_post(
         db.commit()
 
     return schemas.CommunityReportOut(post_id=post.id, is_reported=True)
+
+
+# --------------------------------------------------------------------------- #
+# Staff moderation (super-admin / admin). Hiding a post is a "soft delete": the
+# row is kept for the audit trail but excluded from every patient-facing list.
+# --------------------------------------------------------------------------- #
+@staff_router.post(
+    "/posts/{post_id}/moderate", response_model=schemas.ModeratedPostOut
+)
+def moderate_post(
+    post_id: int,
+    payload: schemas.ModeratePostIn,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(_staff_guard),
+):
+    """Hide (or restore) a community post and record a MODERATE_COMMUNITY_POST event."""
+    post = db.get(CommunityPost, post_id)
+    if post is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Post not found"
+        )
+
+    post.is_hidden = payload.is_hidden
+    db.commit()
+    db.refresh(post)
+
+    audit.log_audit_event(
+        db,
+        current_user,
+        audit.MODERATE_COMMUNITY_POST,
+        target_type="community_post",
+        target_id=post.id,
+        request=request,
+        details={"is_hidden": bool(post.is_hidden), "reason": payload.reason},
+    )
+    return schemas.ModeratedPostOut(post_id=post.id, is_hidden=bool(post.is_hidden))

@@ -1,11 +1,13 @@
 """Patient CRUD + search routes."""
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy import func, or_
 from sqlalchemy.orm import Query as ORMQuery
 from sqlalchemy.orm import Session
 
+import audit
+import fhir
 import schemas
 from auth import CARE_TEAM_ROLES, CLINICAL_ROLES, MANAGE_ROLES, require_roles
 from database import get_db
@@ -88,14 +90,49 @@ def create_patient(
 @router.get("/{patient_id}", response_model=schemas.PatientOut)
 def get_patient(
     patient_id: int,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(_READ),
+    current_user: User = Depends(_READ),
 ):
-    """Fetch a single patient by id."""
+    """Fetch a single patient by id (records a VIEW_PATIENT_CHART audit event)."""
     patient = db.get(Patient, patient_id)
     if patient is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found")
+    audit.log_audit_event(
+        db,
+        current_user,
+        audit.VIEW_PATIENT_CHART,
+        target_type="patient",
+        target_id=patient.id,
+        patient_id=patient.id,
+        request=request,
+    )
     return patient
+
+
+@router.get("/{patient_id}/fhir")
+def export_patient_fhir(
+    patient_id: int,
+    request: Request,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(_READ),
+):
+    """Export the patient's full chart as a FHIR R4 collection Bundle (staff)."""
+    patient = db.get(Patient, patient_id)
+    if patient is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found")
+    bundle = fhir.build_patient_bundle(db, patient)
+    audit.log_audit_event(
+        db,
+        current_user,
+        audit.EXPORT_FHIR,
+        target_type="patient",
+        target_id=patient.id,
+        patient_id=patient.id,
+        request=request,
+        details={"format": "fhir-r4", "scope": "staff"},
+    )
+    return bundle
 
 
 @router.put("/{patient_id}", response_model=schemas.PatientOut)
