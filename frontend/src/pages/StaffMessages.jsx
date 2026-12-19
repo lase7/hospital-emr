@@ -7,6 +7,7 @@ import { Alert, Badge, Card, EmptyState, FullPageLoader, Phi, Spinner } from '..
 import { formatMessagePreview } from '../lib/careStickers'
 import { typingLabel as typingText } from '../lib/circles'
 import useMessagesSocket from '../lib/useMessagesSocket'
+import { announceMessagesRead } from '../lib/useUnreadMessages'
 
 /** Compact relative timestamp (e.g. "3h", "Jun 5"). */
 function shortTime(value) {
@@ -97,10 +98,12 @@ export default function StaffMessages() {
     setThreadLoading(true)
     try {
       const { data } = await api.get(`/messages/conversations/${id}`)
-      setThread(data)
+            setThread(data)
       setConversations((rows) =>
         rows.map((row) => (row.id === id ? { ...row, unread_count: 0 } : row)),
       )
+      // Let the global sidebar badge re-sync as soon as the thread is read.
+      announceMessagesRead()
     } catch (err) {
       setError(getErrorMessage(err))
       setThread(null)

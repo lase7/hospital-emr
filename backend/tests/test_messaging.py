@@ -11,7 +11,7 @@ from datetime import date
 import pytest
 
 import models
-from conftest import login_headers
+from conftest import create_user, login_headers
 
 PORTAL_READ_PATHS = [
     "/portal/messages/conversations",
@@ -251,6 +251,142 @@ def test_unread_count_tracks_and_clears(client, portal_setup):
     ).json()
     row = next(item for item in inbox if item["id"] == conversation["id"])
     assert row["unread_count"] == 0
+
+
+def test_unread_count_requires_auth(client):
+    assert client.get("/portal/messages/unread-count").status_code == 401
+    assert client.get("/messages/unread-count").status_code == 401
+
+
+def test_unread_count_role_gates(client, portal_setup, auth_headers, storekeeper_headers):
+    # The staff desk rejects patients; the portal rejects staff.
+    assert (
+        client.get(
+            "/messages/unread-count", headers=portal_setup["headers_a"]
+        ).status_code
+        == 403
+    )
+    assert (
+        client.get(
+            "/portal/messages/unread-count", headers=auth_headers
+        ).status_code
+        == 403
+    )
+    # A non-messaging role is refused at the staff desk too.
+    assert (
+        client.get(
+            "/messages/unread-count", headers=storekeeper_headers
+        ).status_code
+        == 403
+    )
+
+
+def test_portal_unread_count_requires_linked_chart(client, patient_headers):
+    assert (
+        client.get("/portal/messages/unread-count", headers=patient_headers).status_code
+        == 404
+    )
+
+
+def test_portal_unread_count_tracks_and_clears(client, portal_setup):
+    doctor = portal_setup["doctor"]
+    staff_headers = login_headers(client, doctor.email)
+    conversation = _start_care_team(
+        client, portal_setup["headers_a"], doctor.id, message="Hi"
+    ).json()
+
+    # A staff reply is unread for the patient.
+    client.post(
+        f"/messages/conversations/{conversation['id']}/messages",
+        json={"body": "Reply from staff"},
+        headers=staff_headers,
+    )
+    count = client.get(
+        "/portal/messages/unread-count", headers=portal_setup["headers_a"]
+    ).json()
+    assert count["unread_count"] == 1
+
+    # Opening the thread marks it read -> the badge clears.
+    client.get(
+        f"/portal/messages/conversations/{conversation['id']}",
+        headers=portal_setup["headers_a"],
+    )
+    count = client.get(
+        "/portal/messages/unread-count", headers=portal_setup["headers_a"]
+    ).json()
+    assert count["unread_count"] == 0
+
+
+def test_staff_unread_count_tracks_and_clears(client, portal_setup):
+    doctor = portal_setup["doctor"]
+    staff_headers = login_headers(client, doctor.email)
+    conversation = _start_care_team(
+        client, portal_setup["headers_a"], doctor.id, message="Question"
+    ).json()
+
+    # The patient's message is unread for the doctor.
+    count = client.get("/messages/unread-count", headers=staff_headers).json()
+    assert count["unread_count"] == 1
+
+    client.get(f"/messages/conversations/{conversation['id']}", headers=staff_headers)
+    count = client.get("/messages/unread-count", headers=staff_headers).json()
+    assert count["unread_count"] == 0
+
+
+def test_unread_count_ignores_own_messages(client, portal_setup):
+    doctor = portal_setup["doctor"]
+    staff_headers = login_headers(client, doctor.email)
+    _start_care_team(client, portal_setup["headers_a"], doctor.id, message="Hello")
+
+    # A message the sender wrote is never unread for them...
+    patient_count = client.get(
+        "/portal/messages/unread-count", headers=portal_setup["headers_a"]
+    ).json()
+    assert patient_count["unread_count"] == 0
+    # ...but it is unread for the recipient.
+    staff_count = client.get("/messages/unread-count", headers=staff_headers).json()
+    assert staff_count["unread_count"] == 1
+
+
+def test_muted_conversation_does_not_hide_other_unread(
+    client, db_session, portal_setup
+):
+    """Muting one thread must never zero out unread messages in another."""
+    doctor = portal_setup["doctor"]
+    nurse = create_user(db_session, "nurse", email="unread.nurse@test.local")
+    patient_headers = portal_setup["headers_a"]
+    doctor_headers = login_headers(client, doctor.email)
+    nurse_headers = login_headers(client, nurse.email)
+
+    muted_conv = _start_care_team(client, patient_headers, doctor.id).json()
+    active_conv = _start_care_team(client, patient_headers, nurse.id).json()
+
+    # Mute the first thread while it is still empty.
+    muted = client.patch(
+        f"/portal/messages/conversations/{muted_conv['id']}/mute",
+        json={"is_muted": True},
+        headers=patient_headers,
+    )
+    assert muted.json()["is_muted"] is True
+
+    # A new message arrives in the *unmuted* thread -> exactly one unread.
+    client.post(
+        f"/messages/conversations/{active_conv['id']}/messages",
+        json={"body": "Unread in the live thread"},
+        headers=nurse_headers,
+    )
+    count = client.get("/portal/messages/unread-count", headers=patient_headers).json()
+    assert count["unread_count"] == 1
+
+    # A message in the muted thread still counts toward the total: muting only
+    # silences notifications, it never hides the messages themselves.
+    client.post(
+        f"/messages/conversations/{muted_conv['id']}/messages",
+        json={"body": "Unread in the muted thread"},
+        headers=doctor_headers,
+    )
+    count = client.get("/portal/messages/unread-count", headers=patient_headers).json()
+    assert count["unread_count"] == 2
 
 
 def test_mute_toggle(client, portal_setup):

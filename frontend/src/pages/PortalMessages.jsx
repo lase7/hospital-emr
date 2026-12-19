@@ -18,6 +18,7 @@ import { formatMessagePreview } from '../lib/careStickers'
 import { typingLabel as typingText } from '../lib/circles'
 import { roleLabel } from '../lib/roles'
 import useMessagesSocket from '../lib/useMessagesSocket'
+import { announceMessagesRead } from '../lib/useUnreadMessages'
 
 /** Relative-ish timestamp (e.g. "3h ago", "Jun 5"). */
 function shortTime(value) {
@@ -376,6 +377,8 @@ export default function PortalMessages() {
       setConversations((rows) =>
         rows.map((row) => (row.id === id ? { ...row, unread_count: 0 } : row)),
       )
+      // ...and tells the global sidebar badge to re-sync straight away.
+      announceMessagesRead()
     } catch (err) {
       setError(getErrorMessage(err))
       setThread(null)

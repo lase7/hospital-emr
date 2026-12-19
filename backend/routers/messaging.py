@@ -332,6 +332,38 @@ def _unread_count(
     return int(query.scalar() or 0)
 
 
+def _total_unread_count(db: Session, user_id: int) -> int:
+    """Total unread messages across *every* conversation ``user_id`` is in.
+
+    A message counts when it was sent by someone else and either the
+    conversation has never been opened (``last_read_at IS NULL``) or the
+    message arrived after the caller's ``last_read_at`` stamp for that
+    conversation.
+
+    Muted conversations still count toward the total. Muting only silences
+    notifications — it must never hide unread messages, and (critically) a
+    single muted thread can never zero out the unread messages the caller has
+    in their other, unmuted conversations.
+    """
+    total = (
+        db.query(func.count(Message.id))
+        .join(
+            ConversationParticipant,
+            ConversationParticipant.conversation_id == Message.conversation_id,
+        )
+        .filter(
+            ConversationParticipant.user_id == user_id,
+            Message.sender_user_id != user_id,
+            or_(
+                ConversationParticipant.last_read_at.is_(None),
+                Message.created_at > ConversationParticipant.last_read_at,
+            ),
+        )
+        .scalar()
+    )
+    return int(total or 0)
+
+
 def _identity_for_user(
     db: Session, conversation: Conversation, user: User
 ) -> Dict[str, Optional[str]]:
@@ -555,6 +587,18 @@ def list_my_conversations(
     ]
     summaries.sort(key=lambda item: item.updated_at, reverse=True)
     return summaries
+
+
+@portal_router.get("/unread-count", response_model=schemas.UnreadCountOut)
+def get_my_unread_count(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_patient),
+):
+    """Total unread messages across the caller's conversations (portal badge)."""
+    _linked_patient(db, current_user)  # ensure the caller has a linked chart
+    return schemas.UnreadCountOut(
+        unread_count=_total_unread_count(db, current_user.id)
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -989,6 +1033,17 @@ def list_staff_conversations(
     ]
     summaries.sort(key=lambda item: item.updated_at, reverse=True)
     return summaries
+
+
+@staff_router.get("/unread-count", response_model=schemas.UnreadCountOut)
+def get_staff_unread_count(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(_staff_guard),
+):
+    """Total unread messages across the caller's care-team conversations."""
+    return schemas.UnreadCountOut(
+        unread_count=_total_unread_count(db, current_user.id)
+    )
 
 
 @staff_router.post(

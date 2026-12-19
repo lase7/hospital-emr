@@ -4,7 +4,7 @@ import { useAuth } from '../context/AuthContext'
 import { NAV_GROUPS, navItemsFor } from '../lib/nav'
 import { roleLabel } from '../lib/roles'
 
-function NavItem({ to, label, icon: Icon, end, onNavigate }) {
+function NavItem({ to, label, icon: Icon, end, badge = 0, onNavigate }) {
   return (
     <NavLink
       to={to}
@@ -19,12 +19,26 @@ function NavItem({ to, label, icon: Icon, end, onNavigate }) {
       }
     >
       <Icon className="h-[18px] w-[18px] shrink-0" />
-      <span>{label}</span>
+      <span className="min-w-0 flex-1 truncate">{label}</span>
+      {badge > 0 ? (
+        <span
+          title={`${badge} unread message${badge === 1 ? '' : 's'}`}
+          aria-label={`${badge} unread message${badge === 1 ? '' : 's'}`}
+          className="inline-flex shrink-0 items-center justify-center rounded-full bg-emerald-500 px-2 py-0.5 text-xs font-bold text-white"
+        >
+          {badge > 99 ? '99+' : badge}
+        </span>
+      ) : null}
     </NavLink>
   )
 }
 
-export default function Sidebar({ onNavigate, onClose, showClose = false }) {
+export default function Sidebar({
+  onNavigate,
+  onClose,
+  showClose = false,
+  unreadCount = 0,
+}) {
   const { user, logout } = useAuth()
   const navigate = useNavigate()
   const items = navItemsFor(user?.role)
@@ -80,7 +94,12 @@ export default function Sidebar({ onNavigate, onClose, showClose = false }) {
                 {group.label}
               </p>
               {groupItems.map((item) => (
-                <NavItem key={item.to} {...item} onNavigate={onNavigate} />
+                <NavItem
+                  key={item.to}
+                  {...item}
+                  badge={item.badgeKey === 'messages' ? unreadCount : 0}
+                  onNavigate={onNavigate}
+                />
               ))}
             </div>
           )

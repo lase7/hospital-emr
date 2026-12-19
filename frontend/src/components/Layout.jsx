@@ -5,9 +5,16 @@ import { useAuth } from '../context/AuthContext'
 import { PrivacyProvider, usePrivacy } from '../context/PrivacyContext'
 import { roleLabel } from '../lib/roles'
 import { commandShortcutLabel } from '../lib/platform'
+import useUnreadMessages from '../lib/useUnreadMessages'
 import { Phi } from './ui'
 import Sidebar from './Sidebar'
 import CommandPalette from './CommandPalette'
+
+/** The app's own title (from index.html), restored when the badge clears. */
+const BASE_TITLE =
+  typeof document !== 'undefined' && document.title
+    ? document.title
+    : 'MGJ Hospital · EMR'
 
 /**
  * One-click hide/show for Protected Health Information. Toggles the global
@@ -121,10 +128,20 @@ function LayoutShell() {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const location = useLocation()
 
+  // Mounted globally so the Messages badge stays live on every page.
+  const unreadCount = useUnreadMessages()
+
   // Close the mobile drawer whenever the route changes.
   useEffect(() => {
     setMobileOpen(false)
   }, [location.pathname])
+
+  // WhatsApp-style document title: "(3) Medicore" while there are unread
+  // messages, restored to the app's own title once the badge clears.
+  useEffect(() => {
+    document.title =
+      unreadCount > 0 ? `(${unreadCount}) Medicore` : BASE_TITLE
+  }, [unreadCount])
 
   // Global ⌘K / Ctrl+K command-palette shortcut.
   useEffect(() => {
@@ -142,7 +159,7 @@ function LayoutShell() {
     <div className="flex h-screen overflow-hidden bg-slate-50">
       {/* Desktop sidebar */}
       <aside className="hidden lg:flex lg:shrink-0">
-        <Sidebar />
+        <Sidebar unreadCount={unreadCount} />
       </aside>
 
       {/* Mobile drawer */}
@@ -154,7 +171,12 @@ function LayoutShell() {
             aria-hidden="true"
           />
           <div className="animate-fade-in relative z-10">
-            <Sidebar onNavigate={() => setMobileOpen(false)} onClose={() => setMobileOpen(false)} showClose />
+            <Sidebar
+              onNavigate={() => setMobileOpen(false)}
+              onClose={() => setMobileOpen(false)}
+              showClose
+              unreadCount={unreadCount}
+            />
           </div>
         </div>
       ) : null}

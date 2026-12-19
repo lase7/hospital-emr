@@ -1193,3 +1193,16 @@ class MessageSocketEvent(BaseModel):
     sender_handle: Optional[str] = None
     sender_avatar_color: Optional[AvatarColor] = None
     sender_name: Optional[str] = None
+
+
+class UnreadCountOut(BaseModel):
+    """Total unread messages badge for the signed-in user (WhatsApp-style).
+
+    Powers the green pill next to the **Messages** navigation item. It is the
+    sum, across every conversation the caller takes part in, of messages sent
+    by someone else that arrived after the caller's ``last_read_at`` stamp (or
+    before the conversation was ever opened). Muted conversations are included:
+    muting silences notifications, it never hides unread messages.
+    """
+
+    unread_count: int = 0
