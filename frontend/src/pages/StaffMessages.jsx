@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { ArrowLeft, Inbox, MessagesSquare, Search } from 'lucide-react'
 import api, { getErrorMessage } from '../api/client'
 import ChatThread, { Avatar } from '../components/ChatThread'
 import { Alert, Badge, Card, EmptyState, FullPageLoader, Phi, Spinner } from '../components/ui'
 import { formatMessagePreview } from '../lib/careStickers'
+import { typingLabel as typingText } from '../lib/circles'
+import useMessagesSocket from '../lib/useMessagesSocket'
 
 /** Compact relative timestamp (e.g. "3h", "Jun 5"). */
 function shortTime(value) {
@@ -69,9 +71,15 @@ export default function StaffMessages() {
   const [error, setError] = useState('')
   const [query, setQuery] = useState('')
 
-  const [activeId, setActiveId] = useState(null)
+    const [activeId, setActiveId] = useState(null)
   const [thread, setThread] = useState(null)
   const [threadLoading, setThreadLoading] = useState(false)
+
+  // Stage 5: the live inbox socket + typing indicator.
+  const [typing, setTyping] = useState({})
+  const activeIdRef = useRef(null)
+  const lastTypingRef = useRef(0)
+
 
   const loadConversations = useCallback(async () => {
     try {
@@ -105,23 +113,83 @@ export default function StaffMessages() {
     loadConversations()
   }, [loadConversations])
 
-  // Auto-open the conversation handed to us by the triage rail shortcut.
+    // Auto-open the conversation handed to us by the triage rail shortcut.
   useEffect(() => {
     if (initialConversationId) {
       openConversation(initialConversationId)
     }
   }, [initialConversationId, openConversation])
 
-  async function handleSend(body) {
+  // Keep the socket handler pointed at the conversation currently on screen.
+  useEffect(() => {
+    activeIdRef.current = activeId
+  }, [activeId])
+
+  // The single live inbox socket: patient replies for *any* care-team thread
+  // land here, whether they were sent over REST or the socket.
+  const handleSocketEvent = useCallback(
+    (event) => {
+      if (event.type === 'message') {
+        const incoming = event.message
+        if (event.conversation_id === activeIdRef.current) {
+          setThread((current) => {
+            if (!current || current.id !== event.conversation_id) return current
+            if (current.messages.some((m) => m.id === incoming.id)) return current
+            return { ...current, messages: [...current.messages, incoming] }
+          })
+        }
+        loadConversations()
+      } else if (event.type === 'typing') {
+        if (event.conversation_id !== activeIdRef.current) return
+        const who = event.sender_name || event.sender_handle
+        if (!who) return
+        setTyping((current) => ({ ...current, [event.conversation_id]: who }))
+        window.setTimeout(() => {
+          setTyping((current) => {
+            if (current[event.conversation_id] !== who) return current
+            const next = { ...current }
+            delete next[event.conversation_id]
+            return next
+          })
+        }, 4000)
+      }
+    },
+    [loadConversations],
+  )
+
+  const { status: socketStatus, notifyTyping } = useMessagesSocket({
+    onEvent: handleSocketEvent,
+  })
+
+
+    async function handleSend(body) {
     if (!activeId) return
-    const { data } = await api.post(`/messages/conversations/${activeId}/messages`, {
-      body,
-    })
-    setThread((current) =>
-      current ? { ...current, messages: [...current.messages, data] } : current,
-    )
-    loadConversations()
+    try {
+      const { data } = await api.post(`/messages/conversations/${activeId}/messages`, {
+        body,
+      })
+      setThread((current) => {
+        if (!current) return current
+        // The socket echo may already have appended it — never double up.
+        if (current.messages.some((message) => message.id === data.id)) return current
+        return { ...current, messages: [...current.messages, data] }
+      })
+      loadConversations()
+    } catch (err) {
+      setError(getErrorMessage(err))
+      throw err
+    }
   }
+
+  /** Throttled "typing" signal, relayed to the patient over the socket. */
+  function handleTyping() {
+    if (!activeId) return
+    const now = Date.now()
+    if (now - lastTypingRef.current < 2000) return
+    lastTypingRef.current = now
+    notifyTyping(activeId)
+  }
+
 
   const filtered = useMemo(() => {
     const term = query.trim().toLowerCase()
@@ -138,6 +206,8 @@ export default function StaffMessages() {
     0,
   )
   const counterpart = thread?.counterpart
+  const typingWho = activeId ? typing[activeId] : null
+  const activeTypingLabel = typingWho ? typingText([typingWho]) : ''
 
   return (
     <div className="animate-fade-in space-y-5">
@@ -150,11 +220,19 @@ export default function StaffMessages() {
             Care-team conversations with your patients.
           </p>
         </div>
-        {totalUnread > 0 ? (
-          <Badge tone="brand">
-            {totalUnread} unread message{totalUnread === 1 ? '' : 's'}
-          </Badge>
-        ) : null}
+                <div className="flex items-center gap-2">
+          {socketStatus === 'online' ? (
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              Live
+            </span>
+          ) : null}
+          {totalUnread > 0 ? (
+            <Badge tone="brand">
+              {totalUnread} unread message{totalUnread === 1 ? '' : 's'}
+            </Badge>
+          ) : null}
+        </div>
       </div>
 
       {error ? <Alert tone="red">{error}</Alert> : null}
@@ -238,11 +316,13 @@ export default function StaffMessages() {
                   </div>
                   <Badge tone="brand">Care team</Badge>
                 </div>
-                <div className="min-h-0 flex-1">
+                                <div className="min-h-0 flex-1">
                   <ChatThread
                     messages={thread?.messages ?? []}
                     type={thread?.conversation_type}
                     onSend={handleSend}
+                    typingLabel={activeTypingLabel}
+                    onTyping={handleTyping}
                   />
                 </div>
               </>

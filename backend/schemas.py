@@ -1125,3 +1125,71 @@ class CircleSocketEvent(BaseModel):
     handle: Optional[str] = None
     avatar_color: Optional[AvatarColor] = None
     message: Optional[CircleMessageOut] = None
+
+
+# --------------------------------------------------------------------------- #
+# Patient Community Platform (Stage 5): Safe, real-time private messaging.
+#
+# Two additions on top of Stage 2 messaging:
+#
+#   * Peer blocking — a patient can block an abusive community peer. A block is
+#     stored directionally but enforced mutually: while it stands, neither side
+#     can open or continue a ``peer_buddy`` chat. As with every community
+#     surface, a block list is pseudonymous (handle + avatar only).
+#   * A single, live ``/ws/messages`` socket delivers a user's private messages
+#     in real time (care-team and peer-buddy alike).
+# --------------------------------------------------------------------------- #
+class PeerBlockCreate(BaseModel):
+    """Block another community peer, identified by their display handle."""
+
+    handle: str = Field(..., min_length=1, max_length=32)
+    reason: Optional[str] = Field(None, max_length=280)
+
+    @field_validator("handle")
+    @classmethod
+    def _clean_handle(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("handle must not be blank")
+        return cleaned
+
+    @field_validator("reason")
+    @classmethod
+    def _clean_reason(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
+class PeerBlockOut(BaseModel):
+    """A blocked peer, as seen by the blocker (pseudonymous)."""
+
+    id: int
+    display_handle: str
+    avatar_color: AvatarColor = "brand"
+    reason: Optional[str] = None
+    created_at: datetime
+    # NOTE: patient_id is intentionally excluded (never leak a real identity).
+    model_config = ConfigDict(from_attributes=True)
+
+
+class MessageSocketEvent(BaseModel):
+    """Envelope for every server -> client ``/ws/messages`` event.
+
+    ``type`` is one of:
+
+    * ``ready``   — sent once, right after the socket is accepted (carries the
+      conversation ids the user currently takes part in).
+    * ``message`` — a new message arrived in one of the user's conversations.
+    * ``typing``  — a participant in one of the user's conversations is
+      composing a reply.
+    """
+
+    type: Literal["ready", "message", "typing"]
+    conversation_id: Optional[int] = None
+    conversation_ids: Optional[List[int]] = None
+    message: Optional[MessageOut] = None
+    sender_handle: Optional[str] = None
+    sender_avatar_color: Optional[AvatarColor] = None
+    sender_name: Optional[str] = None

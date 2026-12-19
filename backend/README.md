@@ -25,8 +25,9 @@ unpaid invoices. The patient login `patient@hospital.local` is linked to its own
 chart so the patient portal (including Billing) has data to display.
 
 It also seeds the community side of the portal: support lounges and posts, the
-Stage 3 mood check-in history, and three **live healing circles** with their
-memberships and starter conversations.
+Stage 3 mood check-in history, three **live healing circles** with their
+memberships and starter conversations, and one Stage 5 **peer block** (the
+portal patient has blocked a peer) so the messaging inbox is fully populated.
 
 ## Tests
 
@@ -175,6 +176,63 @@ a multi-worker deployment should swap the hub for Redis pub/sub.
 Posting over REST (`POST /portal/circles/{id}/messages`) fans the message out to
 every connected socket too, so the two transports always agree. The React client
 prefers the socket and falls back to REST when it is offline.
+
+## Safe, Real-Time Patient Messaging (Patient Community Platform, Stage 5)
+
+Stage 5 turns the messaging inbox into a genuinely *safe* place: private,
+live-updating conversations plus a peer-block safety net (`routers/messaging.py`).
+
+| Method   | Path | Roles | Purpose |
+| -------- | ---- | ----- | ------- |
+| `GET`    | `/portal/messages/blocks` | patient | List the peers the caller has blocked |
+| `POST`   | `/portal/messages/blocks` | patient | Block a peer by `handle` (+ optional `reason`); idempotent |
+| `DELETE` | `/portal/messages/blocks/{handle}` | patient | Lift a block (idempotent) |
+| `WS`     | `/ws/messages?token=…` | patient, super_admin, doctor, nurse, admin | The live inbox for **all** of the caller's conversations |
+
+### Peer blocking
+
+A block is **mutual while it stands** and is enforced in the data layer, not just
+the UI. Two shared helpers (`_conversation_peer_blocked` / `_ensure_messaging_allowed`)
+gate every path that can carry a message, so the block holds identically over
+REST and the socket:
+
+* The blocked peer disappears from the other's `/portal/messages/community`
+  contact picker (and vice-versa).
+* **Neither** side can start a *new* peer-buddy chat (`403`).
+* **Neither** side can post into an *existing* peer-buddy thread (`403`) —
+  though both may still **read** the history they already have (`200`).
+* Care-team threads are never affected: patients can always reach their
+  clinicians.
+* Blocks are pseudonymous — no real name, email, MRN or `patient_id` is exposed.
+
+### The live inbox (WebSocket)
+
+One socket serves **every** conversation the signed-in user belongs to, so both
+the patient portal and the staff desk keep a single connection open for the page.
+Authentication/authorisation happen before the socket is accepted (bearer token
+as a `token` query parameter; role-checked, same close-code behaviour as circles).
+
+Server → client events (see `schemas.MessageSocketEvent`):
+
+| `type` | Payload | Meaning |
+| ------ | ------- | ------- |
+| `ready` | `conversation_ids` | Sent once, right after the socket is accepted |
+| `message` | `conversation_id`, `message` (a `MessageOut`) | A new message in any of the caller's conversations |
+| `typing` | `conversation_id`, `sender_handle` / `sender_name`, `sender_avatar_color` | The counterpart is composing |
+
+Client → server frames are `{"type": "message", "conversation_id": …, "body": "…"}`
+and `{"type": "typing", "conversation_id": …}`. Malformed JSON, blank bodies and
+frames for conversations the caller is not part of are ignored rather than
+closing the socket.
+
+Delivery is fanned out by an in-process `MessageHub` holding one outbox queue per
+connection (a `message` frame goes to participants with the per-recipient
+`is_mine` flag computed at serialisation time; a `typing` frame goes to the
+counterpart only). Like the circle hub this is **per-process**: a multi-worker
+deployment should swap it for Redis pub/sub. Sending over REST
+(`POST /portal/messages/conversations/{id}/messages`) or the socket fans the
+message out to every connected participant, so both transports always agree —
+and the React client de-duplicates by message id in case it sees both.
 
 
 

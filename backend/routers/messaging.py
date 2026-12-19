@@ -1,6 +1,15 @@
 """Care Team & Peer Buddy messaging (Patient Community Platform, Stage 2).
 
-Two routers live in this module:
+Beyond the Stage 2 REST surface, this module provides two Stage 5 features:
+
+* **Peer blocking** (``PeerBlock``) — a patient can block an abusive community
+  peer from the same inbox, which stops either side opening or continuing a
+  ``peer_buddy`` chat. A block is stored directionally but enforced mutually.
+* **Real-time delivery** — every signed-in messaging user may hold open a single
+  ``/ws/messages`` socket. New messages (and typing signals) for *any* of the
+  user's conversations are pushed over it, so the two transports always agree.
+
+The routers hosted here are:
 
 * ``portal_router`` (``/portal/messages/**``) — the patient inbox. A patient
   lists their conversations, starts (or reuses) a ``care_team`` chat with
@@ -22,14 +31,32 @@ Privacy & security contract (enforced here, not just in the UI):
   ``avatar_color`` — never a real name, email or MRN. Peer threads never appear
   on the staff desk.
 """
-from typing import Dict, List, Optional
+import asyncio
+import contextlib
+import json
+from typing import Dict, List, Optional, Set
 
-from fastapi import APIRouter, Body, Depends, HTTPException, status
-from sqlalchemy import func
+from fastapi import (
+    APIRouter,
+    Body,
+    Depends,
+    HTTPException,
+    Query,
+    WebSocket,
+    WebSocketDisconnect,
+    WebSocketException,
+    status,
+)
+from sqlalchemy import func, or_
 from sqlalchemy.orm import Session
 
 import schemas
-from auth import MESSAGING_STAFF_ROLES, require_patient, require_roles
+from auth import (
+    MESSAGING_STAFF_ROLES,
+    decode_access_token,
+    require_patient,
+    require_roles,
+)
 from database import get_db
 from models import (
     CommunityProfile,
@@ -37,6 +64,7 @@ from models import (
     ConversationParticipant,
     Message,
     Patient,
+    PeerBlock,
     User,
     utcnow,
 )
@@ -44,16 +72,73 @@ from routers.portal import _linked_patient
 
 portal_router = APIRouter(prefix="/portal/messages", tags=["messaging"])
 staff_router = APIRouter(prefix="/messages", tags=["messaging"])
+# A single, live socket per signed-in user (see ``messages_socket`` below).
+ws_router = APIRouter(tags=["messaging"])
 
 _staff_guard = require_roles(*MESSAGING_STAFF_ROLES)
 
 # How much of the latest message body to show as an inbox preview.
 PREVIEW_LENGTH = 80
 
+# Custom WebSocket close codes (4000-4999 are reserved for applications).
+_WS_UNAUTHORIZED = 4401
+_WS_FORBIDDEN = 4403
+
 _OPT_IN_REQUIRED = (
     "Join the community first — choose a display handle and accept the "
     "community guidelines before starting a peer-buddy chat."
 )
+_BLOCKED = (
+    "This conversation is unavailable while a block is in place."
+)
+
+
+# --------------------------------------------------------------------------- #
+# In-process real-time hub
+#
+# A single ``/ws/messages`` socket serves *every* conversation a user takes
+# part in. Each connection owns an outbox queue; because all socket handling
+# runs on the one uvicorn event loop the dict mutations below are atomic (they
+# never await), so no lock is required — the same approach the Live Healing
+# Circles hub uses.
+# --------------------------------------------------------------------------- #
+class MessageHub:
+    """Tracks live ``/ws/messages`` connections and fans out private events."""
+
+    def __init__(self) -> None:
+        # user_id -> {websocket: outbox queue}. A user may have several tabs.
+        self._connections: Dict[int, Dict[WebSocket, "asyncio.Queue[dict]"]] = {}
+
+    def register(self, user_id: int, websocket: WebSocket) -> "asyncio.Queue[dict]":
+        """Add a connection for ``user_id`` and return its outbox queue."""
+        queue: "asyncio.Queue[dict]" = asyncio.Queue()
+        self._connections.setdefault(user_id, {})[websocket] = queue
+        return queue
+
+    def unregister(self, user_id: int, websocket: WebSocket) -> None:
+        """Remove a connection (dropping an empty user bucket)."""
+        room = self._connections.get(user_id)
+        if not room:
+            return
+        room.pop(websocket, None)
+        if not room:
+            self._connections.pop(user_id, None)
+
+    def online(self, user_id: int) -> int:
+        """How many connections ``user_id`` currently holds open."""
+        return len(self._connections.get(user_id, {}))
+
+    def send_to_user(self, user_id: int, payload: dict) -> None:
+        """Queue ``payload`` for every connection belonging to ``user_id``."""
+        for queue in list(self._connections.get(user_id, {}).values()):
+            queue.put_nowait(payload)
+
+    def reset(self) -> None:
+        """Drop every connection (used by tests / a fresh process)."""
+        self._connections.clear()
+
+
+hub = MessageHub()
 
 
 # --------------------------------------------------------------------------- #
@@ -125,6 +210,92 @@ def _find_direct_conversation(
         if {p.user_id for p in conversation.participants} == target:
             return conversation
     return None
+
+
+# --------------------------------------------------------------------------- #
+# Peer blocking (Stage 5)
+#
+# A ``PeerBlock`` is stored directionally (blocker -> blocked) but enforced
+# *mutually*: once either side blocks, neither can start or continue a
+# ``peer_buddy`` chat. It never affects ``care_team`` threads, which connect a
+# patient with hospital staff.
+# --------------------------------------------------------------------------- #
+def _profile_by_handle(db: Session, handle: str) -> Optional[CommunityProfile]:
+    cleaned = (handle or "").strip().lower()
+    if not cleaned:
+        return None
+    return (
+        db.query(CommunityProfile)
+        .filter(func.lower(CommunityProfile.display_handle) == cleaned)
+        .first()
+    )
+
+
+def _blocked_peer_ids(db: Session, patient_id: int) -> Set[int]:
+    """Every patient id ``patient_id`` is forbidden from peer-messaging.
+
+    Both directions count: peers this patient has blocked *and* peers who have
+    blocked them.
+    """
+    rows = (
+        db.query(PeerBlock.blocker_patient_id, PeerBlock.blocked_patient_id)
+        .filter(
+            or_(
+                PeerBlock.blocker_patient_id == patient_id,
+                PeerBlock.blocked_patient_id == patient_id,
+            )
+        )
+        .all()
+    )
+    blocked: Set[int] = set()
+    for blocker, blocked_id in rows:
+        if blocker != patient_id:
+            blocked.add(blocker)
+        if blocked_id != patient_id:
+            blocked.add(blocked_id)
+    return blocked
+
+
+def _peers_are_blocked(db: Session, patient_a: int, patient_b: int) -> bool:
+    """True when either patient has blocked the other (mutual enforcement)."""
+    return (
+        db.query(PeerBlock.id)
+        .filter(
+            or_(
+                (PeerBlock.blocker_patient_id == patient_a)
+                & (PeerBlock.blocked_patient_id == patient_b),
+                (PeerBlock.blocker_patient_id == patient_b)
+                & (PeerBlock.blocked_patient_id == patient_a),
+            )
+        )
+        .first()
+        is not None
+    )
+
+
+def _counterpart_patient(
+    db: Session, conversation: Conversation, me_user_id: int
+) -> Optional[Patient]:
+    """The other participant's linked Patient record (peer-buddy threads)."""
+    for participant in conversation.participants:
+        if participant.user_id == me_user_id:
+            continue
+        patient = _patient_for_user(db, participant.user_id)
+        if patient is not None:
+            return patient
+    return None
+
+
+def _serialize_block(db: Session, block: PeerBlock) -> schemas.PeerBlockOut:
+    """Serialise a block pseudonymously (handle + avatar only)."""
+    profile = _profile_for_patient(db, block.blocked_patient_id)
+    return schemas.PeerBlockOut(
+        id=block.id,
+        display_handle=profile.display_handle if profile else "Community member",
+        avatar_color=(profile.avatar_color or "brand") if profile else "brand",
+        reason=block.reason,
+        created_at=block.created_at,
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -293,10 +464,37 @@ def _portal_summary(
 # --------------------------------------------------------------------------- #
 # Mutation helpers
 # --------------------------------------------------------------------------- #
+def _message_socket_event(
+    db: Session, conversation: Conversation, message: Message, viewer_user_id: int
+) -> dict:
+    """The ``message`` payload for the live socket, tailored to one viewer.
+
+    ``is_mine`` is per-viewer, so each recipient gets their own copy of the
+    serialised message (identity is still conversation-type aware).
+    """
+    serialized = _serialize_messages(db, conversation, [message], viewer_user_id)[0]
+    return {
+        "type": "message",
+        "conversation_id": conversation.id,
+        "message": serialized.model_dump(mode="json"),
+    }
+
+
+def _broadcast_message(
+    db: Session, conversation: Conversation, message: Message
+) -> None:
+    """Fan a freshly stored message out to every connected participant."""
+    for participant in conversation.participants:
+        hub.send_to_user(
+            participant.user_id,
+            _message_socket_event(db, conversation, message, participant.user_id),
+        )
+
+
 def _create_message(
     db: Session, conversation: Conversation, sender: User, body: str
 ) -> Message:
-    """Append a message and bump the conversation's ``updated_at``."""
+    """Append a message, bump ``updated_at`` and push it to the socket."""
     moment = utcnow()
     message = Message(
         conversation_id=conversation.id,
@@ -312,6 +510,7 @@ def _create_message(
         participant.last_read_at = moment
     db.commit()
     db.refresh(message)
+    _broadcast_message(db, conversation, message)
     return message
 
 
@@ -428,6 +627,11 @@ def _start_peer_buddy(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="You cannot start a conversation with yourself",
         )
+    # A block in either direction forbids opening a peer-buddy chat.
+    if _peers_are_blocked(db, patient.id, target_patient.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail=_BLOCKED
+        )
 
     conversation = _find_direct_conversation(
         db, "peer_buddy", [current_user.id, target_patient.user_id]
@@ -499,10 +703,14 @@ def list_peer_contacts(
         )
         .all()
     )
+    blocked = _blocked_peer_ids(db, patient.id)
     contacts: List[schemas.PeerContactOut] = []
     for profile in profiles:
         target = db.get(Patient, profile.patient_id)
         if target is None or target.user_id is None:
+            continue
+        # A blocked peer (either direction) never appears in the picker.
+        if profile.patient_id in blocked:
             continue
         contacts.append(
             schemas.PeerContactOut(
@@ -581,6 +789,14 @@ def send_message(
     if conversation.conversation_type == "peer_buddy":
         # Peer-buddy replies carry the same opt-in requirement as starting one.
         _require_peer_opt_in(db, patient)
+        # ...and are refused outright while a block stands (either direction).
+        counterpart = _counterpart_patient(db, conversation, current_user.id)
+        if counterpart is not None and _peers_are_blocked(
+            db, patient.id, counterpart.id
+        ):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN, detail=_BLOCKED
+            )
     message = _create_message(db, conversation, current_user, payload.body)
     return _serialize_messages(db, conversation, [message], current_user.id)[0]
 
@@ -610,6 +826,105 @@ def set_conversation_mute(
     db.commit()
     db.refresh(participant)
     return _portal_summary(db, conversation, participant, current_user.id)
+
+
+# --------------------------------------------------------------------------- #
+# Patient portal — peer blocking (Stage 5)
+#
+# Blocking is pseudonymous: the block list only ever shows a peer's
+# ``display_handle`` / ``avatar_color``. The effect itself is enforced on every
+# peer-buddy read/write path (start a chat, send a message, list contacts).
+# --------------------------------------------------------------------------- #
+@portal_router.get("/blocks", response_model=List[schemas.PeerBlockOut])
+def list_peer_blocks(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_patient),
+):
+    """List the community peers the caller has blocked (newest first)."""
+    patient = _linked_patient(db, current_user)
+    blocks = (
+        db.query(PeerBlock)
+        .filter(PeerBlock.blocker_patient_id == patient.id)
+        .order_by(PeerBlock.created_at.desc(), PeerBlock.id.desc())
+        .all()
+    )
+    return [_serialize_block(db, block) for block in blocks]
+
+
+@portal_router.post(
+    "/blocks",
+    response_model=schemas.PeerBlockOut,
+    status_code=status.HTTP_201_CREATED,
+)
+def block_peer(
+    payload: schemas.PeerBlockCreate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_patient),
+):
+    """Block a community peer by their display handle (idempotent)."""
+    patient = _linked_patient(db, current_user)
+    target = _profile_by_handle(db, payload.handle)
+    if target is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No community member found with that handle",
+        )
+    if target.patient_id == patient.id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="You cannot block yourself",
+        )
+
+    block = (
+        db.query(PeerBlock)
+        .filter(
+            PeerBlock.blocker_patient_id == patient.id,
+            PeerBlock.blocked_patient_id == target.patient_id,
+        )
+        .first()
+    )
+    if block is None:
+        block = PeerBlock(
+            blocker_patient_id=patient.id,
+            blocked_patient_id=target.patient_id,
+            reason=payload.reason,
+        )
+        db.add(block)
+        db.commit()
+        db.refresh(block)
+    elif payload.reason and block.reason != payload.reason:
+        block.reason = payload.reason
+        db.commit()
+        db.refresh(block)
+    return _serialize_block(db, block)
+
+
+@portal_router.delete("/blocks/{handle}")
+def unblock_peer(
+    handle: str,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_patient),
+):
+    """Lift a block (idempotent). ``handle`` is the peer's display handle."""
+    patient = _linked_patient(db, current_user)
+    target = _profile_by_handle(db, handle)
+    if target is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No community member found with that handle",
+        )
+    block = (
+        db.query(PeerBlock)
+        .filter(
+            PeerBlock.blocker_patient_id == patient.id,
+            PeerBlock.blocked_patient_id == target.patient_id,
+        )
+        .first()
+    )
+    if block is not None:
+        db.delete(block)
+        db.commit()
+    return {"status": "unblocked", "handle": target.display_handle}
 
 
 # --------------------------------------------------------------------------- #
@@ -775,3 +1090,163 @@ def send_staff_message(
     _require_participant(db, conversation, current_user.id)
     message = _create_message(db, conversation, current_user, payload.body)
     return _serialize_messages(db, conversation, [message], current_user.id)[0]
+
+
+# --------------------------------------------------------------------------- #
+# WebSocket: the single, live private inbox
+#
+# ``WS /ws/messages?token=...`` serves *all* of a user's conversations at once.
+# The bearer token travels as a query parameter (browsers cannot set headers on
+# a WebSocket). Both portal patients (with a linked chart) and messaging staff
+# may connect; each connection receives the ``message`` and ``typing`` events
+# for every conversation it takes part in, and may send messages back over the
+# socket instead of REST.
+# --------------------------------------------------------------------------- #
+def _ws_user(db: Session, token: str) -> Optional[User]:
+    """Resolve a user from a query-string token, or ``None`` if unusable."""
+    if not token:
+        return None
+    try:
+        payload = decode_access_token(token)
+    except HTTPException:
+        return None
+    subject = payload.get("sub")
+    if subject is None:
+        return None
+    try:
+        user_id = int(subject)
+    except (TypeError, ValueError):
+        return None
+    user = db.get(User, user_id)
+    if user is None or not user.is_active:
+        return None
+    return user
+
+
+def _conversation_ids_for(db: Session, user_id: int) -> List[int]:
+    rows = (
+        db.query(ConversationParticipant.conversation_id)
+        .filter(ConversationParticipant.user_id == user_id)
+        .all()
+    )
+    return [row[0] for row in rows]
+
+
+async def _pump(websocket: WebSocket, queue: "asyncio.Queue[dict]") -> None:
+    """Drain a connection's outbox to the socket until it closes."""
+    try:
+        while True:
+            payload = await queue.get()
+            await websocket.send_json(payload)
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # pragma: no cover - client vanished mid-send
+        return
+
+
+def _socket_send_message(db: Session, user: User, data: dict) -> Optional[Message]:
+    """Handle a client -> server ``{"type": "message", ...}`` frame.
+
+    Applies exactly the same participant / opt-in / block guards as the REST
+    endpoints; an unauthorised frame is simply dropped.
+    """
+    conversation_id = data.get("conversation_id")
+    body = str(data.get("body") or "").strip()
+    if not isinstance(conversation_id, int) or not body:
+        return None
+    conversation = db.get(Conversation, conversation_id)
+    if conversation is None or _participant(db, conversation.id, user.id) is None:
+        return None
+    if conversation.conversation_type == "peer_buddy":
+        patient = _patient_for_user(db, user.id)
+        if patient is None:
+            return None
+        profile = _profile_for_patient(db, patient.id)
+        if profile is None or not profile.opted_in:
+            return None
+        counterpart = _counterpart_patient(db, conversation, user.id)
+        if counterpart is not None and _peers_are_blocked(
+            db, patient.id, counterpart.id
+        ):
+            return None
+    return _create_message(db, conversation, user, body[:2000])
+
+
+def _socket_typing(db: Session, user: User, data: dict) -> None:
+    """Handle a client -> server ``{"type": "typing", ...}`` frame."""
+    conversation_id = data.get("conversation_id")
+    if not isinstance(conversation_id, int):
+        return
+    conversation = db.get(Conversation, conversation_id)
+    if conversation is None:
+        return
+    if _participant(db, conversation.id, user.id) is None:
+        return
+    identity = _identity_for_user(db, conversation, user)
+    event = {
+        "type": "typing",
+        "conversation_id": conversation.id,
+        "sender_handle": identity.get("sender_handle"),
+        "sender_avatar_color": identity.get("sender_avatar_color"),
+        "sender_name": identity.get("sender_name"),
+    }
+    for participant in conversation.participants:
+        if participant.user_id != user.id:
+            hub.send_to_user(participant.user_id, event)
+
+
+async def _handle_socket_frame(db: Session, user: User, raw: str) -> None:
+    """Process one client -> server frame (message / typing)."""
+    try:
+        data = json.loads(raw)
+    except (TypeError, ValueError):
+        return
+    if not isinstance(data, dict):
+        return
+    kind = data.get("type")
+    if kind == "message":
+        _socket_send_message(db, user, data)
+    elif kind == "typing":
+        _socket_typing(db, user, data)
+
+
+@ws_router.websocket("/ws/messages")
+async def messages_socket(
+    websocket: WebSocket,
+    token: str = Query(default=""),
+    db: Session = Depends(get_db),
+) -> None:
+    """The live private-inbox socket: receive, send and observe typing."""
+    # --- authenticate + authorise *before* accepting the socket ---
+    user = _ws_user(db, token)
+    if user is None:
+        raise WebSocketException(
+            code=_WS_UNAUTHORIZED, reason="Invalid or missing token"
+        )
+    if user.role != "patient" and user.role not in MESSAGING_STAFF_ROLES:
+        raise WebSocketException(
+            code=_WS_FORBIDDEN, reason="Messaging access only"
+        )
+    if user.role == "patient" and _patient_for_user(db, user.id) is None:
+        raise WebSocketException(
+            code=_WS_FORBIDDEN, reason="No linked patient record"
+        )
+
+    conversation_ids = _conversation_ids_for(db, user.id)
+    await websocket.accept()
+    queue = hub.register(user.id, websocket)
+    await websocket.send_json(
+        {"type": "ready", "conversation_ids": conversation_ids}
+    )
+    pump = asyncio.create_task(_pump(websocket, queue))
+    try:
+        while True:
+            raw = await websocket.receive_text()
+            await _handle_socket_frame(db, user, raw)
+    except WebSocketDisconnect:
+        pass
+    finally:
+        pump.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await pump
+        hub.unregister(user.id, websocket)

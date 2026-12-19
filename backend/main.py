@@ -29,8 +29,11 @@ init_db()
 
 app = FastAPI(
     title="Hospital EMR API",
-    version="4.0.0",
-    description="Phase 4 backend for the Hospital EMR system (Billing & Flutterwave payments).",
+    version="5.0.0",
+    description=(
+        "Backend for the Hospital EMR system (Billing & Flutterwave payments, "
+        "plus the Stage 5 safe real-time patient messaging with peer blocking)."
+    ),
 )
 
 app.add_middleware(
@@ -56,6 +59,7 @@ app.include_router(scriptural_healing.portal_router)
 app.include_router(scriptural_healing.staff_router)
 app.include_router(messaging.portal_router)
 app.include_router(messaging.staff_router)
+app.include_router(messaging.ws_router)
 app.include_router(check_ins.portal_router)
 app.include_router(check_ins.staff_router)
 app.include_router(circles.portal_router)

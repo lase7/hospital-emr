@@ -803,3 +803,53 @@ class CircleMessage(Base):
             f"<CircleMessage id={self.id} circle_id={self.circle_id} "
             f"author_patient_id={self.author_patient_id}>"
         )
+
+
+# --------------------------------------------------------------------------- #
+# Patient Community Platform (Stage 5)
+#
+# Safe, real-time private messaging. Two additions:
+#
+#   * ``PeerBlock`` — a patient can block another community peer. A block is
+#     stored directionally (``blocker`` -> ``blocked``) but enforced *mutually*:
+#     once either side blocks the other, neither may open or continue a
+#     ``peer_buddy`` chat. Blocking never affects ``care_team`` threads, which
+#     connect a patient with hospital staff.
+#   * Real-time delivery — private threads are pushed to the browser over a
+#     single ``/ws/messages`` socket (see ``routers/messaging.py``), so a reply
+#     lands instantly for whichever participant is online.
+#
+# As with every community surface, a block list only ever exposes a peer's
+# pseudonymous ``display_handle`` / ``avatar_color`` — never a real name, email,
+# MRN or internal ``patient_id``.
+# --------------------------------------------------------------------------- #
+class PeerBlock(Base):
+    """A patient's block of another community peer (enforced mutually)."""
+
+    __tablename__ = "peer_blocks"
+    __table_args__ = (
+        UniqueConstraint(
+            "blocker_patient_id", "blocked_patient_id", name="uq_peer_block"
+        ),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    # The patient who created the block.
+    blocker_patient_id = Column(
+        Integer, ForeignKey("patients.id"), nullable=False, index=True
+    )
+    # The peer who is blocked from contacting the blocker.
+    blocked_patient_id = Column(
+        Integer, ForeignKey("patients.id"), nullable=False, index=True
+    )
+    reason = Column(String, nullable=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    blocker = relationship("Patient", foreign_keys=[blocker_patient_id])
+    blocked = relationship("Patient", foreign_keys=[blocked_patient_id])
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return (
+            f"<PeerBlock id={self.id} blocker={self.blocker_patient_id} "
+            f"blocked={self.blocked_patient_id}>"
+        )

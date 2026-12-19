@@ -285,8 +285,16 @@ function Bubble({ message, isPeer }) {
  * @param {object[]} messages   ordered oldest-first
  * @param {string}   type       ``"care_team"`` or ``"peer_buddy"``
  * @param {function} onSend     async (body) => void
+ * @param {string}   typingLabel  e.g. "QuietRiver is typing…" (never blocks)
+ * @param {function} onTyping     called (unthrottled) as the user types
  */
-export default function ChatThread({ messages = [], type, onSend }) {
+export default function ChatThread({
+  messages = [],
+  type,
+  onSend,
+  typingLabel = '',
+  onTyping,
+}) {
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [trayOpen, setTrayOpen] = useState(false)
@@ -403,6 +411,12 @@ export default function ChatThread({ messages = [], type, onSend }) {
         )}
       </div>
 
+      {typingLabel ? (
+        <div className="border-t border-slate-100 bg-slate-50/70 px-4 py-1.5 text-[11px] italic text-slate-400">
+          {typingLabel}
+        </div>
+      ) : null}
+
       <form
         ref={composerRef}
         onSubmit={submit}
@@ -449,7 +463,10 @@ export default function ChatThread({ messages = [], type, onSend }) {
         <textarea
           ref={inputRef}
           value={draft}
-          onChange={(event) => setDraft(event.target.value)}
+          onChange={(event) => {
+            setDraft(event.target.value)
+            onTyping?.()
+          }}
           onKeyDown={handleKeyDown}
           rows={1}
           placeholder="Type a message…  (Enter to send, Shift+Enter for a new line)"

@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ArrowLeft,
+  Ban,
   BellOff,
   HeartHandshake,
   MessageSquarePlus,
   MessagesSquare,
   Search,
+  ShieldCheck,
   Stethoscope,
   X,
 } from 'lucide-react'
@@ -13,7 +15,9 @@ import api, { getErrorMessage } from '../api/client'
 import ChatThread, { Avatar } from '../components/ChatThread'
 import { Alert, Badge, Card, EmptyState, FullPageLoader, Spinner } from '../components/ui'
 import { formatMessagePreview } from '../lib/careStickers'
+import { typingLabel as typingText } from '../lib/circles'
 import { roleLabel } from '../lib/roles'
+import useMessagesSocket from '../lib/useMessagesSocket'
 
 /** Relative-ish timestamp (e.g. "3h ago", "Jun 5"). */
 function shortTime(value) {
@@ -253,6 +257,80 @@ function NewChatModal({ onClose, onStarted }) {
   )
 }
 
+/**
+ * The "Blocked peers" manager (Stage 5).
+ *
+ * Blocking a peer is pseudonymous and admittedly a safety *net*: it hides them
+ * from the contact picker and stops either side opening or continuing a
+ * peer-buddy chat. This modal is where a patient reviews and lifts blocks.
+ */
+function BlockedPeersModal({ blocks, onClose, onUnblock }) {
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-4 backdrop-blur-sm"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose()
+      }}
+    >
+      <div className="animate-scale-in flex max-h-[80vh] w-full max-w-md flex-col overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-slate-900/5">
+        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="h-4 w-4 text-brand-600" />
+            <h2 className="text-sm font-semibold text-slate-800">Blocked peers</h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-100 hover:text-slate-600"
+            aria-label="Close"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto py-2">
+          {blocks.length === 0 ? (
+            <EmptyState
+              icon={ShieldCheck}
+              title="No blocked peers"
+              description="If a peer makes you feel unsafe, you can block them from any peer chat."
+            />
+          ) : (
+            blocks.map((block) => (
+              <div
+                key={block.id}
+                className="flex items-center gap-3 px-5 py-3"
+              >
+                <Avatar label={block.display_handle} color={block.avatar_color} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-medium text-slate-800">
+                    {block.display_handle}
+                  </p>
+                  {block.reason ? (
+                    <p className="truncate text-xs text-slate-500">{block.reason}</p>
+                  ) : null}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onUnblock(block.display_handle)}
+                  className="shrink-0 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-600 transition hover:border-slate-300 hover:bg-slate-50"
+                >
+                  Unblock
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+
+        <p className="border-t border-slate-100 bg-slate-50 px-5 py-2.5 text-[11px] text-slate-400">
+          Blocks are mutual while they stand — you will not see or hear from each
+          other in peer chats. Your care team is never affected.
+        </p>
+      </div>
+    </div>
+  )
+}
+
 export default function PortalMessages() {
   const [conversations, setConversations] = useState([])
   const [listLoading, setListLoading] = useState(true)
@@ -266,6 +344,13 @@ export default function PortalMessages() {
   const [muted, setMuted] = useState(false)
 
   const [newChatOpen, setNewChatOpen] = useState(false)
+
+  // Stage 5: peer blocking + the live inbox socket.
+  const [blocks, setBlocks] = useState([])
+  const [blocksOpen, setBlocksOpen] = useState(false)
+  const [typing, setTyping] = useState({})
+  const activeIdRef = useRef(null)
+  const lastTypingRef = useRef(0)
 
   const loadConversations = useCallback(async () => {
     try {
@@ -303,17 +388,112 @@ export default function PortalMessages() {
     loadConversations()
   }, [loadConversations])
 
+  // Keep the socket handler pointed at the conversation currently on screen.
+  useEffect(() => {
+    activeIdRef.current = activeId
+  }, [activeId])
+
+  const loadBlocks = useCallback(async () => {
+    try {
+      const { data } = await api.get('/portal/messages/blocks')
+      setBlocks(data)
+      return data
+    } catch {
+      return []
+    }
+  }, [])
+
+  useEffect(() => {
+    loadBlocks()
+  }, [loadBlocks])
+
+  // Lower-cased handles currently blocked, for quick membership checks.
+  const blockedHandles = useMemo(
+    () => new Set(blocks.map((block) => (block.display_handle ?? '').toLowerCase())),
+    [blocks],
+  )
+
+  // One socket serves the whole inbox: new messages for *any* of the caller's
+  // conversations arrive here, whether they were sent over REST or the socket.
+  const handleSocketEvent = useCallback(
+    (event) => {
+      if (event.type === 'message') {
+        const incoming = event.message
+        if (event.conversation_id === activeIdRef.current) {
+          setThread((current) => {
+            if (!current || current.id !== event.conversation_id) return current
+            if (current.messages.some((m) => m.id === incoming.id)) return current
+            return { ...current, messages: [...current.messages, incoming] }
+          })
+        }
+        // Refresh inbox ordering / previews / unread badges.
+        loadConversations()
+      } else if (event.type === 'typing') {
+        if (event.conversation_id !== activeIdRef.current) return
+        const who = event.sender_handle || event.sender_name
+        if (!who) return
+        setTyping((current) => ({ ...current, [event.conversation_id]: who }))
+        window.setTimeout(() => {
+          setTyping((current) => {
+            if (current[event.conversation_id] !== who) return current
+            const next = { ...current }
+            delete next[event.conversation_id]
+            return next
+          })
+        }, 4000)
+      }
+    },
+    [loadConversations],
+  )
+
+  const { status: socketStatus, notifyTyping } = useMessagesSocket({
+    onEvent: handleSocketEvent,
+  })
+
   async function handleSend(body) {
     if (!activeId) return
-    const { data } = await api.post(
-      `/portal/messages/conversations/${activeId}/messages`,
-      { body },
-    )
-    setThread((current) =>
-      current ? { ...current, messages: [...current.messages, data] } : current,
-    )
-    // Refresh inbox ordering / previews.
-    loadConversations()
+    try {
+      const { data } = await api.post(
+        `/portal/messages/conversations/${activeId}/messages`,
+        { body },
+      )
+      setThread((current) => {
+        if (!current) return current
+        // The socket echo may already have appended it — never double up.
+        if (current.messages.some((message) => message.id === data.id)) return current
+        return { ...current, messages: [...current.messages, data] }
+      })
+      // Refresh inbox ordering / previews.
+      loadConversations()
+    } catch (err) {
+      setError(getErrorMessage(err))
+      throw err
+    }
+  }
+
+  /** Throttled "typing" signal, relayed to the counterpart over the socket. */
+  function handleTyping() {
+    if (!activeId) return
+    const now = Date.now()
+    if (now - lastTypingRef.current < 2000) return
+    lastTypingRef.current = now
+    notifyTyping(activeId)
+  }
+
+  /** Block / unblock a peer by handle (mutual while the block stands). */
+  async function toggleBlock(handle) {
+    if (!handle) return
+    try {
+      if (blockedHandles.has(handle.toLowerCase())) {
+        await api.delete(`/portal/messages/blocks/${encodeURIComponent(handle)}`)
+      } else {
+        await api.post('/portal/messages/blocks', { handle })
+      }
+      await loadBlocks()
+      await loadConversations()
+    } catch (err) {
+      setError(getErrorMessage(err))
+    }
   }
 
   async function toggleMute() {
@@ -353,6 +533,14 @@ export default function PortalMessages() {
   const counterpart = thread?.counterpart
   const isPeerThread = thread?.conversation_type === 'peer_buddy'
 
+  const activeBlocked = Boolean(
+    isPeerThread &&
+      counterpart?.handle &&
+      blockedHandles.has(counterpart.handle.toLowerCase()),
+  )
+  const typingWho = activeId ? typing[activeId] : null
+  const activeTypingLabel = typingWho ? typingText([typingWho]) : ''
+
   return (
     <div className="animate-fade-in space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -362,14 +550,35 @@ export default function PortalMessages() {
             Chat privately with your care team, or connect with a peer buddy.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setNewChatOpen(true)}
-          className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-3.5 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-brand-700"
-        >
-          <MessageSquarePlus className="h-4 w-4" />
-          New chat
-        </button>
+        <div className="flex items-center gap-2">
+          {socketStatus === 'online' ? (
+            <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              Live
+            </span>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => setBlocksOpen(true)}
+            className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-600 shadow-sm transition hover:border-slate-300 hover:bg-slate-50"
+          >
+            <ShieldCheck className="h-4 w-4" />
+            Blocked
+            {blocks.length > 0 ? (
+              <span className="rounded-full bg-slate-200 px-1.5 text-[11px] font-semibold text-slate-600">
+                {blocks.length}
+              </span>
+            ) : null}
+          </button>
+          <button
+            type="button"
+            onClick={() => setNewChatOpen(true)}
+            className="inline-flex items-center gap-2 rounded-lg bg-brand-600 px-3.5 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-brand-700"
+          >
+            <MessageSquarePlus className="h-4 w-4" />
+            New chat
+          </button>
+        </div>
       </div>
 
       {error ? <Alert tone="red">{error}</Alert> : null}
@@ -494,16 +703,39 @@ export default function PortalMessages() {
                     </button>
                   ) : null}
                   {isPeerThread ? (
-                    <Badge tone="blue">Peer buddy</Badge>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => toggleBlock(counterpart?.handle)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
+                          activeBlocked
+                            ? 'border-rose-200 bg-rose-50 text-rose-700'
+                            : 'border-slate-200 text-slate-500 hover:border-slate-300'
+                        }`}
+                        title={activeBlocked ? 'Unblock this peer' : 'Block this peer'}
+                      >
+                        <Ban className="h-3.5 w-3.5" />
+                        {activeBlocked ? 'Unblock' : 'Block'}
+                      </button>
+                      <Badge tone="blue">Peer buddy</Badge>
+                    </>
                   ) : (
                     <Badge tone="brand">Care team</Badge>
                   )}
                 </div>
+                {activeBlocked ? (
+                  <div className="border-b border-rose-100 bg-rose-50 px-4 py-2 text-xs text-rose-700">
+                    You have blocked this peer. Messaging is paused both ways until
+                    you unblock them.
+                  </div>
+                ) : null}
                 <div className="min-h-0 flex-1">
                   <ChatThread
                     messages={thread?.messages ?? []}
                     type={thread?.conversation_type}
                     onSend={handleSend}
+                    typingLabel={activeTypingLabel}
+                    onTyping={handleTyping}
                   />
                 </div>
               </>
@@ -516,6 +748,14 @@ export default function PortalMessages() {
         <NewChatModal
           onClose={() => setNewChatOpen(false)}
           onStarted={handleStarted}
+        />
+      ) : null}
+
+      {blocksOpen ? (
+        <BlockedPeersModal
+          blocks={blocks}
+          onClose={() => setBlocksOpen(false)}
+          onUnblock={toggleBlock}
         />
       ) : null}
     </div>

@@ -43,6 +43,11 @@ so the staff triage rail shows a live alert out of the box.
 For Stage 4 (Live Healing Circles) three themed, real-time rooms are seeded, the
 demo patients are joined up, and each room carries a short, realistic
 conversation so the live chat has history the moment it opens.
+
+For Stage 5 (safe, real-time private messaging) the portal patient has blocked
+one community peer, so the messaging inbox's "Blocked peers" panel has a
+realistic entry and the mutual-block guard is demonstrable out of the box. Live
+delivery itself needs no seed data — it is driven by the ``/ws/messages`` socket.
 """
 import argparse
 from datetime import date, timedelta
@@ -67,6 +72,7 @@ from models import (
     MoodCheckIn,
     Patient,
     Payment,
+    PeerBlock,
     PostReaction,
     PostReply,
     PrayerRequest,
@@ -591,6 +597,25 @@ CIRCLE_MESSAGES_DATA = [
         "BrightPath",
         "Thank you for sharing. These updates keep me going on my own slow days.",
         60,
+    ),
+]
+
+
+# --------------------------------------------------------------------------- #
+# Patient Community Platform (Stage 5): safe, real-time private messaging.
+#
+# The portal patient ("BrightPath") has blocked one community peer so the
+# "Blocked peers" panel in the messaging inbox has a realistic entry out of the
+# box. A block is enforced mutually: neither side can open or continue a
+# peer-buddy chat while it stands.
+#
+# (blocker_handle, blocked_handle, reason)
+# --------------------------------------------------------------------------- #
+PEER_BLOCKS_DATA = [
+    (
+        "BrightPath",
+        "GraceWalker",
+        "Sent repeated unsolicited messages asking for my phone number.",
     ),
 ]
 
@@ -1383,6 +1408,23 @@ def seed(force: bool = False) -> None:
             circle_message_count += 1
         db.commit()
 
+        # ------------------------------------------------------------------ #
+        # Safe, real-time private messaging (Stage 5)
+        #
+        # A peer block so the messaging inbox's "Blocked peers" panel has data,
+        # and so the mutual-block guard is demonstrable out of the box.
+        # ------------------------------------------------------------------ #
+        for blocker_handle, blocked_handle, reason in PEER_BLOCKS_DATA:
+            db.add(
+                PeerBlock(
+                    blocker_patient_id=handle_to_patient[blocker_handle].id,
+                    blocked_patient_id=handle_to_patient[blocked_handle].id,
+                    reason=reason,
+                    created_at=now - timedelta(days=2),
+                )
+            )
+        db.commit()
+
         print("Seed complete.")
         print(f"  Users:        {len(DEMO_USERS) + 2} (all password {DEFAULT_PASSWORD!r})")
         for full_name, email, role in DEMO_USERS:
@@ -1423,6 +1465,10 @@ def seed(force: bool = False) -> None:
         print(
             f"  Circles:      {len(CIRCLES_DATA)} live rooms, "
             f"{membership_count} memberships, {circle_message_count} messages"
+        )
+        print(
+            f"  Peer blocks:  {len(PEER_BLOCKS_DATA)} "
+            f"(BrightPath has blocked GraceWalker)"
         )
     finally:
         db.close()
