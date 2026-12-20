@@ -1,8 +1,10 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Activity } from 'lucide-react'
 import api, { getErrorMessage } from '../api/client'
 import Modal from './Modal'
 import { Alert, FormField, Spinner, inputClass } from './ui'
+import { News2Badge } from './VitalSafetyBadge'
+import { scoreNews2 } from '../lib/news2'
 
 const EMPTY = {
   bp_systolic: '',
@@ -10,7 +12,18 @@ const EMPTY = {
   heart_rate: '',
   temp_c: '',
   spo2: '',
+  respiratory_rate: '',
+  on_supplemental_oxygen: false,
+  consciousness: 'alert',
 }
+
+const CONSCIOUSNESS_LEVELS = [
+  { value: 'alert', label: 'Alert' },
+  { value: 'confusion', label: 'New confusion' },
+  { value: 'voice', label: 'Responds to voice' },
+  { value: 'pain', label: 'Responds to pain' },
+  { value: 'unresponsive', label: 'Unresponsive' },
+]
 
 /** Modal form that records a vitals reading against an encounter. */
 export default function VitalsForm({ open, onClose, encounterId, onCreated }) {
@@ -21,6 +34,20 @@ export default function VitalsForm({ open, onClose, encounterId, onCreated }) {
   function update(field, value) {
     setForm((prev) => ({ ...prev, [field]: value }))
   }
+
+  // Live NEWS2 preview so a clinician sees the early-warning band before saving.
+  const news2Preview = useMemo(() => {
+    const num = (value) => (value === '' ? null : Number(value))
+    return scoreNews2({
+      respiratory_rate: num(form.respiratory_rate),
+      spo2: num(form.spo2),
+      on_supplemental_oxygen: form.on_supplemental_oxygen,
+      bp_systolic: num(form.bp_systolic),
+      heart_rate: num(form.heart_rate),
+      consciousness: form.consciousness,
+      temp_c: num(form.temp_c),
+    })
+  }, [form])
 
   function handleClose() {
     if (submitting) return
@@ -45,6 +72,9 @@ export default function VitalsForm({ open, onClose, encounterId, onCreated }) {
         heart_rate: toNumber(form.heart_rate),
         temp_c: toNumber(form.temp_c),
         spo2: toNumber(form.spo2),
+        respiratory_rate: toNumber(form.respiratory_rate),
+        on_supplemental_oxygen: form.on_supplemental_oxygen,
+        consciousness: form.consciousness || null,
       })
       onCreated?.(data)
       setForm(EMPTY)
@@ -152,10 +182,60 @@ export default function VitalsForm({ open, onClose, encounterId, onCreated }) {
               placeholder="98"
             />
           </FormField>
+
+          <FormField label="Respiration rate (/min)" htmlFor="respiratory_rate">
+            <input
+              id="respiratory_rate"
+              type="number"
+              min="0"
+              max="200"
+              value={form.respiratory_rate}
+              onChange={(event) => update('respiratory_rate', event.target.value)}
+              className={inputClass}
+              placeholder="16"
+            />
+          </FormField>
+
+          <FormField label="Oxygen" htmlFor="on_supplemental_oxygen">
+            <select
+              id="on_supplemental_oxygen"
+              value={form.on_supplemental_oxygen ? 'oxygen' : 'air'}
+              onChange={(event) =>
+                update('on_supplemental_oxygen', event.target.value === 'oxygen')
+              }
+              className={inputClass}
+            >
+              <option value="air">On air</option>
+              <option value="oxygen">On supplemental oxygen</option>
+            </select>
+          </FormField>
+
+          <FormField label="Consciousness (ACVPU)" htmlFor="consciousness">
+            <select
+              id="consciousness"
+              value={form.consciousness}
+              onChange={(event) => update('consciousness', event.target.value)}
+              className={inputClass}
+            >
+              {CONSCIOUSNESS_LEVELS.map((level) => (
+                <option key={level.value} value={level.value}>
+                  {level.label}
+                </option>
+              ))}
+            </select>
+          </FormField>
         </div>
         <p className="text-xs text-slate-400">
-          Leave any field blank if the measurement was not taken.
+          Leave any field blank if the measurement was not taken. Respiration
+          rate, oxygen and consciousness complete the NEWS2 early-warning score.
         </p>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50/60 px-3 py-2">
+          <span className="text-xs font-medium text-slate-500">
+            NEWS2 preview
+          </span>
+          <News2Badge news2={news2Preview} />
+        </div>
       </form>
     </Modal>
   )

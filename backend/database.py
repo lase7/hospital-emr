@@ -56,6 +56,15 @@ def _apply_light_migrations() -> None:
         "lab_orders": {
             "released_to_patient_at": "DATETIME",
         },
+        # NEWS2 early-warning-score support: the two extra physiological
+        # parameters plus the persisted score/risk snapshot.
+        "vitals": {
+            "respiratory_rate": "INTEGER",
+            "on_supplemental_oxygen": "BOOLEAN",
+            "consciousness": "VARCHAR",
+            "news2_score": "INTEGER",
+            "news2_risk": "VARCHAR",
+        },
     }
     with engine.begin() as conn:
         for table, columns in additions.items():

@@ -13,11 +13,13 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
 )
 from sqlalchemy.orm import relationship
 
 from clinical_safety import evaluate_vitals
 from database import Base
+from news2 import evaluate_news2, is_escalation
 
 
 def utcnow() -> datetime:
@@ -135,6 +137,20 @@ class Vitals(Base):
     heart_rate = Column(Integer, nullable=True)
     temp_c = Column(Float, nullable=True)
     spo2 = Column(Integer, nullable=True)
+    # NEWS2 physiological parameters (see ``news2.py``). Respiration rate and
+    # consciousness (ACVPU) complete the official seven-parameter chart;
+    # ``on_supplemental_oxygen`` records whether the reading was taken on air or
+    # on supplemental oxygen (``True`` == on oxygen).
+    respiratory_rate = Column(Integer, nullable=True)
+    on_supplemental_oxygen = Column(Boolean, nullable=True)
+    # consciousness in {"alert", "confusion", "voice", "pain", "unresponsive"};
+    # ``None``/``alert`` both score 0.
+    consciousness = Column(String, nullable=True)
+    # The aggregate NEWS2 snapshot is persisted (kept in sync by the mapper
+    # events below) so it can be stored/queried alongside the reading. The full
+    # breakdown is still returned live via the ``news2`` property.
+    news2_score = Column(Integer, nullable=True, index=True)
+    news2_risk = Column(String, nullable=True, index=True)
     recorded_at = Column(DateTime, default=utcnow, nullable=False)
 
     encounter = relationship("Encounter", back_populates="vitals")
@@ -148,8 +164,41 @@ class Vitals(Base):
         """
         return evaluate_vitals(self)
 
+    @property
+    def news2(self):
+        """The full NEWS2 breakdown for this reading (score, risk, parameters).
+
+        Computed live from the stored measurements so it can never drift from
+        the values that produced it; also exposed on every serialised reading.
+        """
+        return evaluate_news2(self)
+
+    @property
+    def news2_band(self):
+        """The NEWS2 risk band for this reading (``low`` .. ``high``)."""
+        return self.news2["risk"]
+
+    @property
+    def escalation(self) -> bool:
+        """True when this reading warrants more than routine monitoring."""
+        return is_escalation(self.news2["risk"])
+
     def __repr__(self) -> str:  # pragma: no cover - debug helper
         return f"<Vitals id={self.id} encounter_id={self.encounter_id}>"
+
+
+@event.listens_for(Vitals, "before_insert")
+@event.listens_for(Vitals, "before_update")
+def _sync_news2_snapshot(mapper, connection, target) -> None:  # noqa: ARG001
+    """Persist the NEWS2 ``score``/``risk`` snapshot on every insert/update.
+
+    Keeping this in a mapper event means every write path (routers, the seed
+    script, fixtures) stores a consistent snapshot without duplicating the
+    scoring call, while the ``news2`` property still returns the live breakdown.
+    """
+    result = evaluate_news2(target)
+    target.news2_score = result["score"]
+    target.news2_risk = result["risk"]
 
 
 class InventoryItem(Base):

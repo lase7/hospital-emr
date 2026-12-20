@@ -26,7 +26,7 @@ import {
 } from '../components/AnalyticsCharts'
 import BillPatientModal from '../components/BillPatientModal'
 import MoodAlertsCard from '../components/MoodAlertsCard'
-import { VitalSeverityBadge } from '../components/VitalSafetyBadge'
+import { News2Badge, VitalSeverityBadge } from '../components/VitalSafetyBadge'
 import {
   Alert,
   Badge,
@@ -41,6 +41,7 @@ import { formatCurrency, formatDate, initials, patientName } from '../lib/format
 import { navItemsFor } from '../lib/nav'
 import { can, roleLabel } from '../lib/roles'
 import { recordSeverity } from '../lib/vitals'
+import { isNews2Escalation, news2Order, news2Risk } from '../lib/news2'
 
 /** How a queued visit is surfaced (pill label + icon + tone). */
 const QUEUE_STATUS = {
@@ -236,26 +237,42 @@ export default function Dashboard() {
   )
 
   // --- Clinical safety (recent abnormal vitals, one row per patient) ----- //
+  // A reading is surfaced when it trips a clinical-safety flag *or* its NEWS2
+  // early-warning score crosses into an escalation band.
   const patientAlerts = useMemo(() => {
     const seen = new Set()
     const rows = []
-    const abnormal = vitals
-      .filter((reading) => recordSeverity(reading) !== 'normal')
+    const flagged = vitals
+      .filter(
+        (reading) =>
+          recordSeverity(reading) !== 'normal' || isNews2Escalation(reading),
+      )
       .sort((a, b) => new Date(b.recorded_at) - new Date(a.recorded_at))
-    for (const reading of abnormal) {
+    for (const reading of flagged) {
       const encounter = encounterById[reading.encounter_id]
       const patient = encounter ? patientById[encounter.patient_id] : null
       if (!patient || seen.has(patient.id)) continue
       seen.add(patient.id)
-      rows.push({ patient, reading, severity: recordSeverity(reading) })
+      rows.push({
+        patient,
+        reading,
+        severity: recordSeverity(reading),
+        escalation: isNews2Escalation(reading),
+      })
     }
     const rank = (severity) => (severity === 'critical' ? 0 : 1)
+    // Most-acute NEWS2 first, then clinical-safety severity, then recency.
     return rows.sort((a, b) => {
+      const byRisk = news2Order(b.reading) - news2Order(a.reading)
+      if (byRisk !== 0) return byRisk
       if (rank(a.severity) !== rank(b.severity)) return rank(a.severity) - rank(b.severity)
       return new Date(b.reading.recorded_at) - new Date(a.reading.recorded_at)
     })
   }, [vitals, encounterById, patientById])
-  const hasCritical = patientAlerts.some((row) => row.severity === 'critical')
+  const escalationCount = patientAlerts.filter((row) => row.escalation).length
+  const hasCritical =
+    patientAlerts.some((row) => row.severity === 'critical') ||
+    patientAlerts.some((row) => news2Risk(row.reading) === 'high')
 
   const openEncounters = encounters.filter((item) => item.status === 'open').length
 
@@ -298,7 +315,12 @@ export default function Dashboard() {
       icon: hasCritical ? AlertOctagon : AlertTriangle,
       label: 'Clinical alerts',
       value: patientAlerts.length,
-      hint: patientAlerts.length > 0 ? 'abnormal vitals' : 'all recent vitals normal',
+      hint:
+        escalationCount > 0
+          ? `${escalationCount} NEWS2 escalation${escalationCount === 1 ? '' : 's'}`
+          : patientAlerts.length > 0
+            ? 'abnormal vitals'
+            : 'all recent vitals normal',
       tone: hasCritical ? 'red' : patientAlerts.length > 0 ? 'amber' : 'neutral',
     })
   }
@@ -495,10 +517,14 @@ export default function Dashboard() {
             <CardHeader
               icon={Activity}
               title="Clinical safety"
-              subtitle="Patients flagged by recent vitals"
+              subtitle="Patients flagged by vitals or NEWS2 early-warning score"
               action={
                 patientAlerts.length > 0 ? (
-                  <Badge tone={hasCritical ? 'red' : 'amber'}>{patientAlerts.length} flagged</Badge>
+                  <Badge tone={hasCritical ? 'red' : 'amber'}>
+                    {escalationCount > 0
+                      ? `${escalationCount} escalate`
+                      : `${patientAlerts.length} flagged`}
+                  </Badge>
                 ) : (
                   <Badge tone="green">All clear</Badge>
                 )
@@ -507,36 +533,56 @@ export default function Dashboard() {
             {patientAlerts.length === 0 ? (
               <div className="flex items-center gap-3 px-5 py-6">
                 <ShieldCheck className="h-5 w-5 shrink-0 text-emerald-500" />
-                <p className="text-sm text-slate-500">No abnormal vitals in recent readings.</p>
+                <p className="text-sm text-slate-500">
+                  No clinical-safety or NEWS2 escalations in recent readings.
+                </p>
               </div>
             ) : (
-              <ul className="divide-y divide-slate-100">
-                {patientAlerts.slice(0, 5).map(({ patient, reading, severity }) => (
-                  <li key={patient.id}>
+              <>
+                <ul className="divide-y divide-slate-100">
+                  {patientAlerts.slice(0, 5).map(({ patient, reading, severity, escalation }) => (
+                    <li key={patient.id}>
+                      <Link
+                        to={`/patients/${patient.id}`}
+                        className="flex items-start gap-3 px-5 py-3 transition hover:bg-slate-50"
+                      >
+                        <SeverityIcon severity={escalation && severity === 'normal' ? 'warning' : severity} />
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-medium text-slate-800">
+                            <Phi>{patientName(patient)}</Phi>
+                          </p>
+                          <p className="truncate font-mono text-[11px] text-slate-400">
+                            <Phi>{patient.mrn}</Phi>
+                          </p>
+                          <p
+                            className="mt-1 truncate text-xs text-slate-500"
+                            title={reading.flags?.map((flag) => flag.message).join('\n')}
+                          >
+                            {reading.flags?.length
+                              ? reading.flags.map((flag) => flag.label).join(' · ')
+                              : reading.news2?.response}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 flex-col items-end gap-1">
+                          <VitalSeverityBadge severity={severity} flags={reading.flags} />
+                          <News2Badge reading={reading} />
+                        </div>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+                {can(role, 'viewWorklist') ? (
+                  <div className="border-t border-slate-100 px-5 py-2.5 text-right">
                     <Link
-                      to={`/patients/${patient.id}`}
-                      className="flex items-start gap-3 px-5 py-3 transition hover:bg-slate-50"
+                      to="/worklist"
+                      className="inline-flex items-center gap-1 text-xs font-semibold text-brand-600 hover:text-brand-700"
                     >
-                      <SeverityIcon severity={severity} />
-                      <div className="min-w-0 flex-1">
-                        <p className="truncate text-sm font-medium text-slate-800">
-                          <Phi>{patientName(patient)}</Phi>
-                        </p>
-                        <p className="truncate font-mono text-[11px] text-slate-400">
-                          <Phi>{patient.mrn}</Phi>
-                        </p>
-                        <p
-                          className="mt-1 truncate text-xs text-slate-500"
-                          title={reading.flags?.map((flag) => flag.message).join('\n')}
-                        >
-                          {reading.flags?.map((flag) => flag.label).join(' · ')}
-                        </p>
-                      </div>
-                      <VitalSeverityBadge severity={severity} flags={reading.flags} />
+                      Open clinical worklist
+                      <ChevronRight className="h-3.5 w-3.5" />
                     </Link>
-                  </li>
-                ))}
-              </ul>
+                  </div>
+                ) : null}
+              </>
             )}
           </Card>
 

@@ -5,6 +5,7 @@ import {
   FlaskConical,
   HeartHandshake,
   LayoutDashboard,
+  ListChecks,
   MessagesSquare,
   Package,
   Pill,
@@ -35,6 +36,7 @@ export const NAV_ITEMS = [
   { to: '/portal/profile', label: 'My Profile', icon: UserRound, group: 'portal', permission: 'viewPatientPortal' },
   // Staff console.
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, end: true, group: 'clinical', permission: 'viewStaffDashboard' },
+  { to: '/worklist', label: 'Clinical Worklist', icon: ListChecks, group: 'clinical', permission: 'viewWorklist' },
   { to: '/patients', label: 'Patients', icon: Users, group: 'clinical', permission: 'viewPatients' },
   { to: '/appointments', label: 'Appointments', icon: CalendarClock, group: 'clinical', permission: 'viewAppointments' },
   { to: '/messages', label: 'Messages', icon: MessagesSquare, group: 'clinical', permission: 'viewMessages', badgeKey: 'messages' },

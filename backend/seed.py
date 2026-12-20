@@ -49,6 +49,12 @@ one community peer, so the messaging inbox's "Blocked peers" panel has a
 realistic entry and the mutual-block guard is demonstrable out of the box. Live
 delivery itself needs no seed data — it is driven by the ``/ws/messages`` socket.
 
+For the Doctor Clinical Worklist (NEWS2 early-warning scoring) every recorded
+reading carries the seven NEWS2 parameters, including a documented flare-up for
+the portal patient and a spread of low / medium / high scores across the demo
+patients, so the ``/worklist`` acuity ranking and the escalation flags on the
+staff triage rail are populated out of the box.
+
 For Security & Compliance the database is seeded with a handful of realistic
 audit events (chart views, a released lab, an FHIR export and a confidentiality
 toggle) so the staff Audit Log table and the patient's "Who Accessed My Chart"
@@ -812,7 +818,16 @@ def seed(force: bool = False) -> None:
                 "Chest tightness on exertion",
                 "Stable angina",
                 "open",
-                dict(bp_systolic=148, bp_diastolic=92, heart_rate=88, temp_c=36.8, spo2=97),
+                dict(
+                    bp_systolic=148,
+                    bp_diastolic=92,
+                    heart_rate=88,
+                    temp_c=36.8,
+                    spo2=93,
+                    respiratory_rate=24,
+                    on_supplemental_oxygen=True,
+                    consciousness="alert",
+                ),
                 [
                     ("Atorvastatin", "20 mg", "once daily", 30, 30),
                     ("Aspirin", "81 mg", "once daily", 30, 30),
@@ -829,7 +844,16 @@ def seed(force: bool = False) -> None:
                 "Persistent cough and fever",
                 "Community-acquired pneumonia",
                 "closed",
-                dict(bp_systolic=118, bp_diastolic=76, heart_rate=96, temp_c=38.6, spo2=94),
+                dict(
+                    bp_systolic=118,
+                    bp_diastolic=76,
+                    heart_rate=96,
+                    temp_c=38.6,
+                    spo2=92,
+                    respiratory_rate=26,
+                    on_supplemental_oxygen=True,
+                    consciousness="alert",
+                ),
                 [
                     ("Amoxicillin", "500 mg", "three times daily", 7, 21),
                     ("Paracetamol", "1 g", "as needed", 5, 10),
@@ -845,7 +869,16 @@ def seed(force: bool = False) -> None:
                 "Recurrent headaches",
                 "Migraine without aura",
                 "open",
-                dict(bp_systolic=124, bp_diastolic=80, heart_rate=72, temp_c=36.6, spo2=99),
+                dict(
+                    bp_systolic=124,
+                    bp_diastolic=80,
+                    heart_rate=72,
+                    temp_c=36.6,
+                    spo2=99,
+                    respiratory_rate=16,
+                    on_supplemental_oxygen=False,
+                    consciousness="alert",
+                ),
                 [("Sumatriptan", "50 mg", "as needed", 10, 6)],
                 [("CBC", "pending", None, "4.5-11.0 x10^9/L", False)],
             ),
@@ -855,7 +888,16 @@ def seed(force: bool = False) -> None:
                 "Routine diabetes review",
                 "Type 2 diabetes mellitus",
                 "closed",
-                dict(bp_systolic=138, bp_diastolic=84, heart_rate=78, temp_c=36.7, spo2=98),
+                dict(
+                    bp_systolic=138,
+                    bp_diastolic=84,
+                    heart_rate=78,
+                    temp_c=36.7,
+                    spo2=98,
+                    respiratory_rate=18,
+                    on_supplemental_oxygen=False,
+                    consciousness="alert",
+                ),
                 [
                     ("Metformin", "1000 mg", "twice daily", 90, 180),
                     ("Lisinopril", "10 mg", "once daily", 90, 90),
@@ -871,7 +913,16 @@ def seed(force: bool = False) -> None:
                 "Sore throat and fatigue",
                 "Acute viral pharyngitis",
                 "open",
-                dict(bp_systolic=112, bp_diastolic=70, heart_rate=84, temp_c=37.9, spo2=98),
+                dict(
+                    bp_systolic=112,
+                    bp_diastolic=70,
+                    heart_rate=84,
+                    temp_c=37.9,
+                    spo2=98,
+                    respiratory_rate=18,
+                    on_supplemental_oxygen=False,
+                    consciousness="alert",
+                ),
                 [("Ibuprofen", "400 mg", "three times daily", 3, 9)],
                 [
                     ("Rapid Strep Test", "completed", "Negative", "Negative", False),
@@ -898,7 +949,16 @@ def seed(force: bool = False) -> None:
                 "Annual physical review",
                 "Hypertension, stage 1",
                 "closed",
-                dict(bp_systolic=142, bp_diastolic=90, heart_rate=80, temp_c=36.6, spo2=99),
+                dict(
+                    bp_systolic=142,
+                    bp_diastolic=90,
+                    heart_rate=80,
+                    temp_c=36.6,
+                    spo2=99,
+                    respiratory_rate=16,
+                    on_supplemental_oxygen=False,
+                    consciousness="alert",
+                ),
                 [("Lisinopril", "10 mg", "once daily", 90, 90)],
                 [("Lipid Panel", "completed", "LDL 3.9 mmol/L", "< 3.4 mmol/L", True)],
             ),
@@ -996,19 +1056,32 @@ def seed(force: bool = False) -> None:
             .all()
         )
         trend_encounter = portal_encounters[-1]
-        # (days_ago, systolic, diastolic, heart_rate, temp_c, spo2)
+        # (days_ago, systolic, diastolic, heart_rate, temp_c, spo2,
+        #  respiratory_rate, on_supplemental_oxygen, consciousness)
         vitals_trend = [
-            (150, 134, 86, 78, 36.6, 98),
-            (120, 138, 88, 82, 36.7, 97),
-            (95, 142, 90, 84, 36.5, 97),
-            (60, 136, 85, 80, 36.8, 98),
-            (45, 130, 82, 74, 36.6, 99),
-            (30, 148, 94, 88, 37.9, 96),
-            (21, 140, 89, 79, 36.7, 98),
-            (14, 128, 80, 72, 36.6, 99),
-            (7, 126, 78, 70, 36.5, 99),
+            (150, 134, 86, 78, 36.6, 98, 16, False, "alert"),
+            (120, 138, 88, 82, 36.7, 97, 18, False, "alert"),
+            (95, 142, 90, 84, 36.5, 97, 18, False, "alert"),
+            (60, 136, 85, 80, 36.8, 98, 16, False, "alert"),
+            (45, 130, 82, 74, 36.6, 99, 16, False, "alert"),
+            # A documented flare-up: on oxygen, tachypnoeic, desaturating.
+            # NEWS2 = 6 (medium) so the trend history shows a real escalation.
+            (30, 148, 94, 88, 37.9, 93, 24, True, "alert"),
+            (21, 140, 89, 79, 36.7, 98, 18, False, "alert"),
+            (14, 128, 80, 72, 36.6, 99, 16, False, "alert"),
+            (7, 126, 78, 70, 36.5, 99, 16, False, "alert"),
         ]
-        for days_ago, sys, dia, hr, temp, spo2 in vitals_trend:
+        for (
+            days_ago,
+            sys,
+            dia,
+            hr,
+            temp,
+            spo2,
+            resp_rate,
+            on_oxygen,
+            consciousness,
+        ) in vitals_trend:
             db.add(
                 Vitals(
                     encounter_id=trend_encounter.id,
@@ -1018,6 +1091,9 @@ def seed(force: bool = False) -> None:
                     heart_rate=hr,
                     temp_c=temp,
                     spo2=spo2,
+                    respiratory_rate=resp_rate,
+                    on_supplemental_oxygen=on_oxygen,
+                    consciousness=consciousness,
                 )
             )
         db.commit()
@@ -1538,6 +1614,15 @@ def seed(force: bool = False) -> None:
         print(
             f"  Vitals:       {len(encounters_spec) + len(vitals_trend)} readings "
             f"({len(vitals_trend)} for the portal patient's trend chart)"
+        )
+        news2_rows = db.query(Vitals).all()
+        news2_escalations = sum(1 for row in news2_rows if row.escalation)
+        news2_high = sum(1 for row in news2_rows if row.news2["risk"] == "high")
+        news2_medium = sum(1 for row in news2_rows if row.news2["risk"] == "medium")
+        print(
+            f"  NEWS2:        {len(news2_rows)} scored readings "
+            f"({news2_escalations} escalate: {news2_high} high, {news2_medium} medium) "
+            "-> /worklist ranks by acuity"
         )
         print(f"  Appointments: {len(appointments_spec)}")
         print(f"  Inventory:    {len(INVENTORY_DATA)} items ({sum(1 for i in inventory.values() if i.is_low_stock)} low stock)")

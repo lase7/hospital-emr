@@ -1,8 +1,7 @@
-"""Pydantic v2 schemas (request/response models) for the Hospital EMR (P
-hase 4)."""
+"""Pydantic v2 schemas (request/response models) for the Hospital EMR (Phase 4)."""
 import re
 from datetime import date, datetime
-from typing import Dict, List, Literal, Optional
+from typing import Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -136,6 +135,20 @@ class VitalsBase(BaseModel):
     heart_rate: Optional[int] = Field(None, ge=0, le=400)
     temp_c: Optional[float] = Field(None, ge=0, le=60)
     spo2: Optional[int] = Field(None, ge=0, le=100)
+    # NEWS2 parameters (see ``news2.py``).
+    respiratory_rate: Optional[int] = Field(None, ge=0, le=200)
+    on_supplemental_oxygen: Optional[bool] = None
+    consciousness: Optional[str] = Field(
+        None, description="ACVPU: alert | confusion | voice | pain | unresponsive"
+    )
+
+    @field_validator("consciousness")
+    @classmethod
+    def _normalise_consciousness(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip().lower()
+        return cleaned or None
 
 
 class VitalsCreate(VitalsBase):
@@ -148,6 +161,9 @@ class VitalsUpdate(BaseModel):
     heart_rate: Optional[int] = Field(None, ge=0, le=400)
     temp_c: Optional[float] = Field(None, ge=0, le=60)
     spo2: Optional[int] = Field(None, ge=0, le=100)
+    respiratory_rate: Optional[int] = Field(None, ge=0, le=200)
+    on_supplemental_oxygen: Optional[bool] = None
+    consciousness: Optional[str] = None
     recorded_at: Optional[datetime] = None
 
 
@@ -162,11 +178,85 @@ class VitalFlag(BaseModel):
     message: str
 
 
+News2Risk = Literal["low", "low_medium", "medium", "high"]
+
+
+class News2ParameterOut(BaseModel):
+    """One scored NEWS2 parameter (value + points awarded).
+
+    ``value`` is left loosely typed because the raw measurement can be numeric
+    (rate, SpO2, BP, pulse, temperature), boolean (air / oxygen) or a category
+    string (ACVPU consciousness).
+    """
+
+    key: str
+    label: str
+    value: Optional[Union[float, str, bool]] = None
+    score: int
+
+
+class News2Out(BaseModel):
+    """The official NEWS2 early-warning score for a single vitals reading.
+
+    ``risk`` maps the aggregate to a clinical-risk band (``low`` / 0-4,
+    ``low_medium`` when any single parameter scores 3, ``medium`` / 5-6 and
+    ``high`` / 7+). ``partial`` is ``True`` when one or more parameters were not
+    measured, so an incomplete reading is never mistaken for a reassuring one.
+    """
+
+    score: int
+    risk: News2Risk
+    risk_label: str
+    response: str
+    max_single: int
+    partial: bool = False
+    unscored: List[str] = []
+    escalation: bool = False
+    parameters: List[News2ParameterOut] = []
+
+
 class VitalsOut(VitalsBase):
     id: int
     recorded_at: datetime
     flags: List[VitalFlag] = []
+    news2: Optional[News2Out] = None
     model_config = ConfigDict(from_attributes=True)
+
+
+class ClinicalWorklistItemOut(BaseModel):
+    """A patient's latest vitals summarised for the acuity-sorted worklist.
+
+    One row per patient, ordered most-acute first, so a clinician can see who
+    needs attention before opening any individual chart.
+    """
+
+    patient_id: int
+    patient_name: str
+    patient_mrn: str
+    encounter_id: int
+    encounter_status: Optional[EncounterStatus] = None
+    doctor_id: Optional[int] = None
+    recorded_at: datetime
+    # The latest measured values (so the worklist can show the raw numbers).
+    bp_systolic: Optional[int] = None
+    bp_diastolic: Optional[int] = None
+    heart_rate: Optional[int] = None
+    temp_c: Optional[float] = None
+    spo2: Optional[int] = None
+    respiratory_rate: Optional[int] = None
+    on_supplemental_oxygen: Optional[bool] = None
+    consciousness: Optional[str] = None
+    news2: News2Out
+    flags: List[VitalFlag] = []
+    escalation: bool = False
+
+
+class WorklistSummaryOut(BaseModel):
+    """Header counts for the clinical worklist."""
+
+    total: int = 0
+    escalations: int = 0
+    by_risk: Dict[str, int] = {}
 
 
 # --------------------------------------------------------------------------- #
@@ -368,8 +458,12 @@ class PortalVitalsOut(BaseModel):
     heart_rate: Optional[int] = None
     temp_c: Optional[float] = None
     spo2: Optional[int] = None
+    respiratory_rate: Optional[int] = None
+    on_supplemental_oxygen: Optional[bool] = None
+    consciousness: Optional[str] = None
     recorded_at: datetime
     flags: List[VitalFlag] = []
+    news2: Optional[News2Out] = None
     model_config = ConfigDict(from_attributes=True)
 
 

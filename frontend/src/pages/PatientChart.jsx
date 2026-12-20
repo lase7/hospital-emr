@@ -26,7 +26,7 @@ import NewEncounterForm from '../components/NewEncounterForm'
 import VitalsForm from '../components/VitalsForm'
 import PrescriptionForm from '../components/PrescriptionForm'
 import VitalTrendChart from '../components/VitalTrendChart'
-import { VitalFlagList, VitalReadingBadge, VitalSeverityBadge } from '../components/VitalSafetyBadge'
+import { News2Badge, News2Detail, VitalFlagList, VitalReadingBadge, VitalSeverityBadge } from '../components/VitalSafetyBadge'
 import { useAuth } from '../context/AuthContext'
 import { can } from '../lib/roles'
 import { downloadJson } from '../lib/audit'
@@ -69,6 +69,15 @@ function VitalStat({ label, value, unit, severity = 'normal' }) {
       </div>
     </div>
   )
+}
+
+/** Map a single NEWS2 parameter's points to the shared severity tone. */
+function news2ParamSeverity(reading, key) {
+  const parameter = reading?.news2?.parameters?.find((item) => item.key === key)
+  if (!parameter) return 'normal'
+  if (parameter.score >= 3) return 'critical'
+  if (parameter.score >= 1) return 'warning'
+  return 'normal'
 }
 
 export default function PatientChart() {
@@ -384,7 +393,14 @@ export default function PatientChart() {
               icon={Activity}
               title="Latest vitals"
               subtitle={latestVitals ? formatDateTime(latestVitals.recorded_at) : 'No data'}
-              action={latestVitals ? <VitalReadingBadge reading={latestVitals} /> : null}
+              action={
+                latestVitals ? (
+                  <div className="flex flex-wrap items-center justify-end gap-1.5">
+                    <VitalReadingBadge reading={latestVitals} />
+                    <News2Badge reading={latestVitals} />
+                  </div>
+                ) : null
+              }
             />
             <div className="px-5 py-4">
               {latestVitals ? (
@@ -414,7 +430,28 @@ export default function PatientChart() {
                       unit="%"
                       severity={severityForField(latestVitals, 'spo2') ?? 'normal'}
                     />
+                    <VitalStat
+                      label="Respiration"
+                      value={latestVitals.respiratory_rate}
+                      unit="/min"
+                      severity={news2ParamSeverity(latestVitals, 'respiratory_rate')}
+                    />
+                    <VitalStat
+                      label="Consciousness"
+                      value={
+                        latestVitals.consciousness
+                          ? latestVitals.consciousness.charAt(0).toUpperCase() +
+                            latestVitals.consciousness.slice(1)
+                          : null
+                      }
+                      severity={news2ParamSeverity(latestVitals, 'consciousness')}
+                    />
                   </div>
+                  {latestVitals.on_supplemental_oxygen ? (
+                    <p className="mt-2 text-[11px] font-medium text-brand-600">
+                      On supplemental oxygen
+                    </p>
+                  ) : null}
                   {latestVitals.flags?.length ? (
                     <div
                       className={`mt-3 rounded-lg border px-3 py-2 ${
@@ -426,6 +463,7 @@ export default function PatientChart() {
                       <VitalFlagList reading={latestVitals} />
                     </div>
                   ) : null}
+                  <News2Detail reading={latestVitals} className="mt-3" />
                 </>
               ) : (
                 <p className="py-6 text-center text-sm text-slate-400">
@@ -465,6 +503,7 @@ export default function PatientChart() {
                       <th className="px-3 py-2 font-semibold">BP</th>
                       <th className="px-3 py-2 font-semibold">HR</th>
                       <th className="px-3 py-2 font-semibold">SpO₂</th>
+                      <th className="px-3 py-2 font-semibold">NEWS2</th>
                       <th className="px-3 py-2 font-semibold">Status</th>
                     </tr>
                   </thead>
@@ -479,6 +518,9 @@ export default function PatientChart() {
                         </td>
                         <td className="px-3 py-2">{record.heart_rate ?? '—'}</td>
                         <td className="px-3 py-2">{record.spo2 ?? '—'}</td>
+                        <td className="px-3 py-2">
+                          <News2Badge reading={record} showBand={false} />
+                        </td>
                         <td className="px-3 py-2">
                           <VitalReadingBadge reading={record} />
                         </td>
@@ -626,6 +668,12 @@ function EncounterCard({
           <span>
             SpO₂ <strong className="text-slate-700">{latest.spo2 ?? '—'}%</strong>
           </span>
+          {latest.respiratory_rate != null ? (
+            <span>
+              RR <strong className="text-slate-700">{latest.respiratory_rate}</strong>
+            </span>
+          ) : null}
+          <News2Badge reading={latest} />
         </div>
       ) : null}
 

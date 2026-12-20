@@ -70,6 +70,8 @@ export const PERMISSIONS = {
   viewMessages: ['super_admin', 'admin', 'doctor', 'nurse'],
   // Shared mood / spirit check-ins surfaced on the staff triage rail.
   viewMoodAlerts: ['super_admin', 'admin', 'doctor', 'nurse'],
+  // Doctor clinical worklist: patients ranked by NEWS2 early-warning acuity.
+  viewWorklist: ['super_admin', 'admin', 'doctor', 'nurse'],
 }
 
 /** True when `role` holds `permission`. */

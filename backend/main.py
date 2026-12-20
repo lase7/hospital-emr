@@ -23,6 +23,7 @@ from routers import (
     scriptural_healing,
     users,
     vitals,
+    worklist,
 )
 
 # Create tables on import so `uvicorn main:app` works out of the box.
@@ -50,6 +51,7 @@ app.include_router(users.router)
 app.include_router(patients.router)
 app.include_router(encounters.router)
 app.include_router(vitals.router)
+app.include_router(worklist.router)
 app.include_router(prescriptions.router)
 app.include_router(lab.router)
 app.include_router(pharmacy.router)

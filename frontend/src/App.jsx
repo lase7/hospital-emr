@@ -5,6 +5,7 @@ import RoleGuard from './components/RoleGuard'
 import Layout from './components/Layout'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
+import ClinicalWorklist from './pages/ClinicalWorklist'
 import PatientDirectory from './pages/PatientDirectory'
 import PatientChart from './pages/PatientChart'
 import LabQueue from './pages/LabQueue'
@@ -57,6 +58,15 @@ export default function App() {
                   <StaffOnly>
                     <Dashboard />
                   </StaffOnly>
+                }
+              />
+              {/* Doctor clinical worklist: patients ranked by NEWS2 acuity. */}
+              <Route
+                path="/worklist"
+                element={
+                  <RoleGuard permission="viewWorklist">
+                    <ClinicalWorklist />
+                  </RoleGuard>
                 }
               />
               <Route path="/patients" element={<PatientDirectory />} />
