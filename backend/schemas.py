@@ -267,9 +267,12 @@ class WorklistSummaryOut(BaseModel):
 class InventoryItemBase(BaseModel):
     name: str
     sku: str
+    # category in {"medication", "consumable", "lab_reagent", "equipment"}
     category: Optional[str] = None
+    # The unit of issue (e.g. "tablet", "vial", "box", "each").
+    unit: Optional[str] = "each"
     quantity_in_stock: int = Field(0, ge=0)
-    reorder_level: int = Field(0, ge=0)
+    reorder_level: int = Field(20, ge=0)
     unit_price: Optional[float] = Field(None, ge=0)
 
 
@@ -281,6 +284,7 @@ class InventoryItemUpdate(BaseModel):
     name: Optional[str] = None
     sku: Optional[str] = None
     category: Optional[str] = None
+    unit: Optional[str] = None
     quantity_in_stock: Optional[int] = Field(None, ge=0)
     reorder_level: Optional[int] = Field(None, ge=0)
     unit_price: Optional[float] = Field(None, ge=0)
@@ -288,8 +292,134 @@ class InventoryItemUpdate(BaseModel):
 
 class InventoryItemOut(InventoryItemBase):
     id: int
+    # ``quantity`` mirrors ``quantity_in_stock`` (Scan4Safety-facing name).
+    quantity: int = 0
+    shortfall: int = 0
     is_low_stock: bool = False
     model_config = ConfigDict(from_attributes=True)
+
+
+# --------------------------------------------------------------------------- #
+# Scan4Safety: batch / lot tracking, FEFO pharmacy alerts & stock ledger
+# --------------------------------------------------------------------------- #
+BatchStatus = Literal["active", "quarantined", "expired", "depleted"]
+StockMovementType = Literal[
+    "receipt", "issue", "adjustment", "quarantine", "disposal"
+]
+# Expiry band for a batch: <=30 days is critical, 31-90 days is a warning.
+ExpiryBand = Literal["expired", "critical_30d", "warning_90d", "ok"]
+
+
+class InventoryBatchOut(BaseModel):
+    """A single batch/lot of an item, with derived expiry metadata."""
+
+    id: int
+    item_id: int
+    item_name: Optional[str] = None
+    sku: Optional[str] = None
+    batch_number: str
+    expiry_date: date
+    quantity_remaining: int
+    supplier: Optional[str] = None
+    storage_location: Optional[str] = None
+    status: BatchStatus
+    quarantine_reason: Optional[str] = None
+    received_at: datetime
+    received_by_user_id: Optional[int] = None
+    # Derived from ``expiry_date`` at read time.
+    days_to_expiry: int = 0
+    is_expired: bool = False
+    expiry_band: ExpiryBand = "ok"
+    model_config = ConfigDict(from_attributes=True)
+
+
+class InventoryBatchReceive(BaseModel):
+    """Receive a new batch of stock against an item."""
+
+    batch_number: str = Field(min_length=1)
+    expiry_date: date
+    quantity: int = Field(gt=0)
+    supplier: Optional[str] = None
+    storage_location: Optional[str] = None
+    reason: Optional[str] = None
+
+
+class InventoryBatchIssue(BaseModel):
+    """Issue (dispense/consume) a quantity from a batch (FEFO enforced)."""
+
+    quantity: int = Field(gt=0)
+    reason: Optional[str] = None
+
+
+class InventoryBatchQuarantine(BaseModel):
+    """Quarantine a recalled / damaged batch (a reason is mandatory)."""
+
+    reason: str
+
+
+class StockMovementOut(BaseModel):
+    """One row of the immutable stock ledger."""
+
+    id: int
+    item_id: int
+    batch_id: Optional[int] = None
+    batch_number: Optional[str] = None
+    movement_type: StockMovementType
+    quantity_delta: int
+    reason: Optional[str] = None
+    performed_by_user_id: Optional[int] = None
+    performed_by_name: Optional[str] = None
+    created_at: datetime
+    model_config = ConfigDict(from_attributes=True)
+
+
+class InventoryLowStockAlert(BaseModel):
+    """An item whose active quantity has fallen to/below its reorder level."""
+
+    item_id: int
+    name: str
+    sku: str
+    category: Optional[str] = None
+    unit: Optional[str] = None
+    quantity: int
+    reorder_level: int
+    shortfall: int
+
+
+class InventoryBatchAlert(BaseModel):
+    """A batch surfaced on the pharmacy expiry / quarantine alert rail."""
+
+    batch_id: int
+    item_id: int
+    item_name: Optional[str] = None
+    sku: Optional[str] = None
+    batch_number: str
+    expiry_date: date
+    days_to_expiry: int
+    quantity_remaining: int
+    status: BatchStatus
+    expiry_band: ExpiryBand = "ok"
+    supplier: Optional[str] = None
+    storage_location: Optional[str] = None
+    quarantine_reason: Optional[str] = None
+
+
+class InventoryAlertCounts(BaseModel):
+    """Header totals for the KPI cards on the Inventory console."""
+
+    low_stock: int = 0
+    expiring_30d: int = 0
+    expiring_90d: int = 0
+    quarantined_or_expired: int = 0
+
+
+class InventoryAlertsOut(BaseModel):
+    """The Scan4Safety alert rail: low stock, expiring soon, quarantined."""
+
+    counts: InventoryAlertCounts
+    low_stock: List[InventoryLowStockAlert] = []
+    expiring_soon: List[InventoryBatchAlert] = []
+    expired_or_quarantined: List[InventoryBatchAlert] = []
 
 
 # --------------------------------------------------------------------------- #
@@ -1557,9 +1687,13 @@ AuditAction = Literal[
     "OVERRIDE_DDI_WARNING",
     "SIGN_DISCHARGE_SUMMARY",
     "LOG_EMAR_ADMINISTRATION",
-    "VERIFY_PRESCRIPTION",
+        "VERIFY_PRESCRIPTION",
     "QUERY_PRESCRIPTION",
     "DISPENSE_PRESCRIPTION",
+    # Scan4Safety storekeeper workspace.
+    "RECEIVE_INVENTORY_BATCH",
+    "ISSUE_INVENTORY_BATCH",
+    "QUARANTINE_INVENTORY_BATCH",
 ]
 
 

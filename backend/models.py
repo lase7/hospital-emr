@@ -219,25 +219,132 @@ def _sync_news2_snapshot(mapper, connection, target) -> None:  # noqa: ARG001
 
 
 class InventoryItem(Base):
-    """Pharmacy / store stock keeping unit."""
+    """Pharmacy / store stock keeping unit (Scan4Safety aligned).
+
+    ``quantity`` is the storefront-facing alias of the legacy
+    ``quantity_in_stock`` column: every batch action (receiving stock, issuing a
+    dose, quarantining a recalled lot) keeps it in step with the item's active,
+    non-quarantined batches so the headline figure can never drift from the
+    batch ledger.
+    """
 
     __tablename__ = "inventory_items"
 
     id = Column(Integer, primary_key=True, index=True)
     name = Column(String, nullable=False, index=True)
     sku = Column(String, unique=True, index=True, nullable=False)
+    # category in {"medication", "consumable", "lab_reagent", "equipment"}
     category = Column(String, nullable=True)
+    # The unit of issue (e.g. "tablet", "vial", "box", "each").
+    unit = Column(String, nullable=True, default="each")
     quantity_in_stock = Column(Integer, nullable=False, default=0)
-    reorder_level = Column(Integer, nullable=False, default=0)
+    # ``quantity`` is the Scan4Safety-facing name for the synced available total.
+    quantity = synonym("quantity_in_stock")
+    reorder_level = Column(Integer, nullable=False, default=20)
     unit_price = Column(Float, nullable=True)
+
+    batches = relationship(
+        "InventoryBatch",
+        back_populates="item",
+        cascade="all, delete-orphan",
+        order_by="InventoryBatch.expiry_date",
+    )
+    movements = relationship(
+        "StockMovement",
+        back_populates="item",
+        cascade="all, delete-orphan",
+        order_by="StockMovement.id",
+    )
 
     @property
     def is_low_stock(self) -> bool:
         """True when stock has reached or fallen below the reorder level."""
         return (self.quantity_in_stock or 0) <= (self.reorder_level or 0)
 
+    @property
+    def shortfall(self) -> int:
+        """How many units are needed to get back up to the reorder level."""
+        return max(0, (self.reorder_level or 0) - (self.quantity_in_stock or 0))
+
     def __repr__(self) -> str:  # pragma: no cover - debug helper
         return f"<InventoryItem id={self.id} sku={self.sku!r} qty={self.quantity_in_stock}>"
+
+
+class InventoryBatch(Base):
+    """A single received batch/lot of an :class:`InventoryItem` (FEFO unit).
+
+    Stock is tracked per batch so it can be issued oldest-expiry-first (FEFO)
+    and so a supplier recall can quarantine one lot without disturbing the rest
+    of the shelf. ``status`` is one of ``active`` / ``quarantined`` / ``expired``
+    / ``depleted``; a batch that is merely *past its expiry date* is treated as
+    expired at read time even before its stored status is flipped.
+    """
+
+    __tablename__ = "inventory_batches"
+
+    id = Column(Integer, primary_key=True, index=True)
+    item_id = Column(
+        Integer, ForeignKey("inventory_items.id"), nullable=False, index=True
+    )
+    batch_number = Column(String, nullable=False, index=True)
+    expiry_date = Column(Date, nullable=False, index=True)
+    quantity_remaining = Column(Integer, nullable=False, default=0)
+    supplier = Column(String, nullable=True)
+    storage_location = Column(String, nullable=True)
+    # status in {"active", "quarantined", "expired", "depleted"}
+    status = Column(String, nullable=False, default="active", index=True)
+    quarantine_reason = Column(Text, nullable=True)
+    received_at = Column(DateTime, default=utcnow, nullable=False)
+    received_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+
+    item = relationship("InventoryItem", back_populates="batches")
+    received_by = relationship("User", foreign_keys=[received_by_user_id])
+    movements = relationship(
+        "StockMovement",
+        back_populates="batch",
+        cascade="all, delete-orphan",
+    )
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return (
+            f"<InventoryBatch id={self.id} item_id={self.item_id} "
+            f"batch={self.batch_number!r} status={self.status!r}>"
+        )
+
+
+class StockMovement(Base):
+    """An immutable stock-ledger entry (receipt / issue / adjustment / …).
+
+    Every quantity change to an item or batch is recorded here, giving the store
+    an auditable, replayable transaction history that sits alongside the
+    ``AuditLog`` action trail.
+    """
+
+    __tablename__ = "stock_movements"
+
+    id = Column(Integer, primary_key=True, index=True)
+    item_id = Column(
+        Integer, ForeignKey("inventory_items.id"), nullable=False, index=True
+    )
+    batch_id = Column(
+        Integer, ForeignKey("inventory_batches.id"), nullable=True, index=True
+    )
+    # movement_type in {"receipt", "issue", "adjustment", "quarantine", "disposal"}
+    movement_type = Column(String, nullable=False, index=True)
+    quantity_delta = Column(Integer, nullable=False, default=0)
+    reason = Column(Text, nullable=True)
+    performed_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False, index=True)
+
+    item = relationship("InventoryItem", back_populates="movements")
+    batch = relationship("InventoryBatch", back_populates="movements")
+    performed_by = relationship("User", foreign_keys=[performed_by_user_id])
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return (
+            f"<StockMovement id={self.id} type={self.movement_type!r} "
+            f"delta={self.quantity_delta} item_id={self.item_id}>"
+        )
 
 
 class Prescription(Base):

@@ -44,6 +44,9 @@ ALL_ROLES = (
 PHARMACY_ROLES = ("super_admin", "admin", "pharmacist")
 LAB_TECH_ROLES = ("super_admin", "admin", "lab_tech")
 STORE_ROLES = ("super_admin", "admin", "storekeeper")
+# Scan4Safety storekeeper workspace: the stores desk plus the pharmacists and
+# admins who legitimately receive, issue and quarantine stock.
+STORE_CONSOLE_ROLES = ("super_admin", "admin", "storekeeper", "pharmacist")
 # Staff who may raise and read hospital invoices (billing desk).
 BILLING_ROLES = ("super_admin", "admin", "doctor", "nurse", "pharmacist")
 # Settling an invoice from a cash/offline payment is an admin-only privilege.
