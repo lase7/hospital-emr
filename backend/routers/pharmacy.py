@@ -97,3 +97,26 @@ def dispense_prescription(
         inventory_item=item,
         remaining_stock=item.quantity_in_stock,
     )
+
+
+@router.post("/verify/{prescription_id}", response_model=schemas.PrescriptionOut)
+def verify_prescription(
+    prescription_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(_DISPENSE),
+):
+    """Pharmacist sign-off on a prescription before a TTO medication is issued.
+
+    Stamps ``pharmacy_verified_at`` (idempotent) so a discharge prescription is
+    visibly checked by the dispensary before the patient leaves.
+    """
+    prescription = db.get(Prescription, prescription_id)
+    if prescription is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Prescription not found"
+        )
+    if prescription.pharmacy_verified_at is None:
+        prescription.pharmacy_verified_at = utcnow()
+        db.commit()
+        db.refresh(prescription)
+    return prescription

@@ -101,3 +101,39 @@ body {
   user-select: none;
   -webkit-user-select: none;
 }
+
+/*
+ * Print support for clinical documents (discharge summaries, portal records).
+ * When printing, hide everything except the element tagged `.printable` so a
+ * clean, chrome-free document is produced by `window.print()` / "Save as PDF".
+ * Elements marked `.print-hide` (buttons, forms) never print.
+ */
+@media print {
+  body {
+    background: #ffffff;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  .printable,
+  .printable * {
+    visibility: visible !important;
+  }
+
+  .printable {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: none !important;
+    box-shadow: none !important;
+  }
+
+  .print-hide {
+    display: none !important;
+  }
+}

@@ -72,6 +72,18 @@ export const PERMISSIONS = {
   viewMoodAlerts: ['super_admin', 'admin', 'doctor', 'nurse'],
   // Doctor clinical worklist: patients ranked by NEWS2 early-warning acuity.
   viewWorklist: ['super_admin', 'admin', 'doctor', 'nurse'],
+  // Discharge summary / TTO workflow (clinical documentation).
+  viewDischargeSummary: [
+    'super_admin',
+    'admin',
+    'doctor',
+    'nurse',
+    'lab_tech',
+    'pharmacist',
+  ],
+  manageDischargeSummary: ['super_admin', 'admin', 'doctor', 'nurse'],
+  // Signing locks the summary: a prescriber-level action (doctor / super-admin).
+  signDischargeSummary: ['super_admin', 'admin', 'doctor'],
 }
 
 /** True when `role` holds `permission`. */

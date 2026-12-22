@@ -84,6 +84,11 @@ class Patient(Base):
         back_populates="patient",
         cascade="all, delete-orphan",
     )
+    discharge_summaries = relationship(
+        "DischargeSummary",
+        back_populates="patient",
+        cascade="all, delete-orphan",
+    )
 
     def __repr__(self) -> str:  # pragma: no cover - debug helper
         return f"<Patient id={self.id} mrn={self.mrn!r} name={self.first_name} {self.last_name}>"
@@ -240,6 +245,13 @@ class Prescription(Base):
     status = Column(String, nullable=False, default="pending")
     dispensed_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     dispensed_at = Column(DateTime, nullable=True)
+    # "To Take Out"/discharge medication: flagged by the prescriber so pharmacy
+    # can prioritise its verification before the patient leaves.
+    is_tto = Column(Boolean, nullable=False, default=False)
+    pharmacy_verified_at = Column(DateTime, nullable=True)
+    # Recorded when the prescriber explicitly overrode a drug-drug interaction
+    # (DDI) warning, so the clinical decision is retained with the prescription.
+    ddi_override_reason = Column(String, nullable=True)
 
     encounter = relationship("Encounter", back_populates="prescriptions")
     inventory_item = relationship("InventoryItem")
@@ -259,6 +271,73 @@ class Prescription(Base):
 
     def __repr__(self) -> str:  # pragma: no cover - debug helper
         return f"<Prescription id={self.id} medication={self.medication_name!r} status={self.status!r}>"
+
+
+class DischargeSummary(Base):
+    """A structured discharge summary / TTO document (NHS EPR style).
+
+    A summary is drafted by a clinician, then **signed** which locks it against
+    further edits (``status == "signed"``) and stamps ``signed_at`` /
+    ``signed_by_user_id``. Releasing it to the patient stamps
+    ``released_to_patient_at``; only signed *and* released summaries are ever
+    visible in the patient portal.
+
+    ``tto_medication_ids`` is a JSON list of :class:`Prescription` ids flagged as
+    "To Take Out" (discharge) medications, captured at the moment of discharge so
+    the document is a faithful snapshot even if the prescriptions later change.
+    """
+
+    __tablename__ = "discharge_summaries"
+
+    id = Column(Integer, primary_key=True, index=True)
+    patient_id = Column(Integer, ForeignKey("patients.id"), nullable=False, index=True)
+    # The encounter this discharge follows (nullable: a summary may be written
+    # after the encounter itself, or summarise a whole admission).
+    encounter_id = Column(
+        Integer, ForeignKey("encounters.id"), nullable=True, index=True
+    )
+    author_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    # status in {"draft", "signed"}
+    status = Column(String, nullable=False, default="draft", index=True)
+    primary_diagnosis = Column(Text, nullable=True)
+    clinical_summary = Column(Text, nullable=True)
+    procedures_performed = Column(Text, nullable=True)
+    follow_up_plan = Column(Text, nullable=True)
+    red_flag_advice = Column(Text, nullable=True)
+    # JSON list of Prescription ids tagged as TTO (discharge) medications.
+    tto_medication_ids = Column(JSON, nullable=False, default=list)
+    signed_at = Column(DateTime, nullable=True)
+    signed_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    # A signed summary is only shown to the patient once it is explicitly
+    # released (``released_to_patient_at`` is stamped).
+    released_to_patient_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
+
+    patient = relationship("Patient", back_populates="discharge_summaries")
+    encounter = relationship("Encounter")
+    author = relationship("User", foreign_keys=[author_user_id])
+    signed_by = relationship("User", foreign_keys=[signed_by_user_id])
+
+    @property
+    def patient_name(self):
+        if self.patient is None:
+            return None
+        return f"{self.patient.first_name} {self.patient.last_name}"
+
+    @property
+    def patient_mrn(self):
+        return self.patient.mrn if self.patient is not None else None
+
+    @property
+    def signed_by_name(self):
+        return self.signed_by.full_name if self.signed_by is not None else None
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return (
+            f"<DischargeSummary id={self.id} patient_id={self.patient_id} "
+            f"status={self.status!r}>"
+        )
 
 
 class LabOrder(Base):

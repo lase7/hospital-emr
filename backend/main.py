@@ -10,6 +10,7 @@ from routers import (
     check_ins,
     circles,
     community,
+    discharge,
     encounters,
     inventory,
     invoices,
@@ -53,6 +54,7 @@ app.include_router(encounters.router)
 app.include_router(vitals.router)
 app.include_router(worklist.router)
 app.include_router(prescriptions.router)
+app.include_router(discharge.router)
 app.include_router(lab.router)
 app.include_router(pharmacy.router)
 app.include_router(inventory.router)

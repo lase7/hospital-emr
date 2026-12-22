@@ -14,6 +14,8 @@ export const AUDIT_ACTIONS = {
   MODERATE_COMMUNITY_POST: { label: 'Moderated community post', tone: 'red' },
   HIDE_CIRCLE_MESSAGE: { label: 'Hid healing-circle message', tone: 'red' },
   EXPORT_FHIR: { label: 'Exported FHIR health record', tone: 'blue' },
+  OVERRIDE_DDI_WARNING: { label: 'Overrode drug-interaction warning', tone: 'red' },
+  SIGN_DISCHARGE_SUMMARY: { label: 'Signed discharge summary', tone: 'green' },
 }
 
 /** All action codes, for populating filter dropdowns. */

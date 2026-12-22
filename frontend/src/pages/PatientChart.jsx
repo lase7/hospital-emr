@@ -25,6 +25,7 @@ import { Alert, Badge, Card, CardHeader, EmptyState, FullPageLoader, StatusBadge
 import NewEncounterForm from '../components/NewEncounterForm'
 import VitalsForm from '../components/VitalsForm'
 import PrescriptionForm from '../components/PrescriptionForm'
+import DischargeSummarySection from '../components/DischargeSummarySection'
 import VitalTrendChart from '../components/VitalTrendChart'
 import { News2Badge, News2Detail, VitalFlagList, VitalReadingBadge, VitalSeverityBadge } from '../components/VitalSafetyBadge'
 import { useAuth } from '../context/AuthContext'
@@ -90,6 +91,7 @@ export default function PatientChart() {
   // Exporting the chart / flagging a note confidential is a clinical action.
   const canExportFhir = can(user?.role, 'viewPatients')
   const canManageConfidentiality = canManageEncounter
+  const canViewDischarge = can(user?.role, 'viewDischargeSummary')
 
   const [patient, setPatient] = useState(null)
   const [encounters, setEncounters] = useState([])
@@ -197,10 +199,11 @@ export default function PatientChart() {
 
   const latestVitals = vitalsHistory[0]
   const openEncounters = encounters.filter((enc) => enc.status === 'open').length
-  const totalPrescriptions = Object.values(rxByEncounter).reduce(
-    (sum, list) => sum + list.length,
-    0,
+  const allPrescriptions = useMemo(
+    () => encounters.flatMap((enc) => rxByEncounter[enc.id] ?? []),
+    [encounters, rxByEncounter],
   )
+  const totalPrescriptions = allPrescriptions.length
 
   if (loading) return <FullPageLoader label="Loading patient chart…" />
 
@@ -534,6 +537,16 @@ export default function PatientChart() {
         </div>
       </div>
 
+      {/* Discharge summary builder / TTO workflow */}
+      {canViewDischarge ? (
+        <DischargeSummarySection
+          key={patientId}
+          patientId={Number(patientId)}
+          patient={patient}
+          prescriptions={allPrescriptions}
+        />
+      ) : null}
+
       {/* Data-entry modals */}
       <NewEncounterForm
         open={encounterModal}
@@ -699,6 +712,19 @@ function EncounterCard({
                 ) : null}
                 {rx.duration_days ? (
                   <span className="text-slate-400"> · {rx.duration_days}d</span>
+                ) : null}
+                {rx.is_tto ? (
+                  <span className="ml-1.5 rounded-full bg-brand-50 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-brand-600 ring-1 ring-inset ring-brand-200">
+                    TTO
+                  </span>
+                ) : null}
+                {rx.pharmacy_verified_at ? (
+                  <span
+                    className="ml-1 text-[10px] text-emerald-600"
+                    title={`Pharmacy verified ${formatDateTime(rx.pharmacy_verified_at)}`}
+                  >
+                    ✓ verified
+                  </span>
                 ) : null}
               </li>
             ))}

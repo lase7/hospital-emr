@@ -61,6 +61,12 @@ toggle) so the staff Audit Log table and the patient's "Who Accessed My Chart"
 view are populated immediately. One demo encounter is flagged confidential and
 completed lab results carry a ``released_to_patient_at`` stamp, so the patient
 FHIR export's ethics filter is also demonstrable out of the box.
+
+For the Doctor Pass 2 clinical-safety workflow the seed includes an active
+Warfarin prescription (so prescribing an NSAID such as Ibuprofen triggers a
+"major" drug-drug interaction alert), TTO (To Take Out / discharge) medications
+flagged with ``is_tto``, and one signed & released :class:`DischargeSummary` for
+the portal patient so the printable discharge view is populated.
 """
 import argparse
 from datetime import date, timedelta
@@ -76,6 +82,7 @@ from models import (
     CommunityProfile,
     Conversation,
     ConversationParticipant,
+    DischargeSummary,
     Encounter,
     HealingCircle,
     InventoryItem,
@@ -119,6 +126,8 @@ INVENTORY_DATA = [
     ("Metformin 1000mg Tab", "MED-METF-1G", "Medication", 180, 60, 0.15),
     ("Lisinopril 10mg Tab", "MED-LSIN-010", "Medication", 90, 50, 0.12),
     ("Ibuprofen 400mg Tab", "MED-IBUP-400", "Medication", 75, 80, 0.09),
+    ("Warfarin 5mg Tab", "MED-WARF-005", "Medication", 120, 40, 0.11),
+    ("Omeprazole 20mg Cap", "MED-OMEP-020", "Medication", 160, 50, 0.14),
     ("Saline 500ml IV", "SUP-SALN-500", "Supplies", 120, 40, 1.50),
     ("Surgical Gloves (M)", "SUP-GLOV-M", "Supplies", 25, 50, 0.10),
     ("Syringe 5ml", "SUP-SYRJ-5", "Supplies", 300, 100, 0.07),
@@ -812,6 +821,8 @@ def seed(force: bool = False) -> None:
 
         encounters_spec = [
             # (patient, days_ago, complaint, diagnosis, status, vitals, rxs, labs)
+            # Each rx tuple is (medication, dosage, frequency, days, qty) with an
+            # optional 6th element ``is_tto`` (discharge/"To Take Out" flag).
             (
                 patients[0],
                 0,
@@ -831,6 +842,10 @@ def seed(force: bool = False) -> None:
                 [
                     ("Atorvastatin", "20 mg", "once daily", 30, 30),
                     ("Aspirin", "81 mg", "once daily", 30, 30),
+                    # An active anticoagulant so the drug-drug interaction engine
+                    # is demonstrable out of the box: prescribing an NSAID (e.g.
+                    # Ibuprofen) alongside Warfarin raises a "major" bleeding flag.
+                    ("Warfarin", "5 mg", "once daily", 30, 30),
                 ],
                 [
                     ("Lipid Panel", "completed", "LDL 4.1 mmol/L", "< 3.4 mmol/L", True),
@@ -855,7 +870,9 @@ def seed(force: bool = False) -> None:
                     consciousness="alert",
                 ),
                 [
-                    ("Amoxicillin", "500 mg", "three times daily", 7, 21),
+                    # The discharge antibiotic is flagged TTO (To Take Out) so
+                    # the pharmacy-verification workflow has a real example.
+                    ("Amoxicillin", "500 mg", "three times daily", 7, 21, True),
                     ("Paracetamol", "1 g", "as needed", 5, 10),
                 ],
                 [
@@ -959,7 +976,9 @@ def seed(force: bool = False) -> None:
                     on_supplemental_oxygen=False,
                     consciousness="alert",
                 ),
-                [("Lisinopril", "10 mg", "once daily", 90, 90)],
+                # Antihypertensive continued on discharge -> flagged TTO so the
+                # portal patient's discharge summary carries a medication list.
+                [("Lisinopril", "10 mg", "once daily", 90, 90, True)],
                 [("Lipid Panel", "completed", "LDL 3.9 mmol/L", "< 3.4 mmol/L", True)],
             ),
         ]
@@ -1004,7 +1023,9 @@ def seed(force: bool = False) -> None:
                 )
             )
 
-            for med, dosage, frequency, days, qty in rxs:
+            for rx in rxs:
+                med, dosage, frequency, days, qty = rx[:5]
+                is_tto = bool(rx[5]) if len(rx) > 5 else False
                 item = med_to_item.get(med)
                 db.add(
                     Prescription(
@@ -1015,6 +1036,7 @@ def seed(force: bool = False) -> None:
                         duration_days=days,
                         quantity=qty,
                         inventory_item_id=item.id if item else None,
+                        is_tto=is_tto,
                     )
                 )
 
@@ -1040,6 +1062,61 @@ def seed(force: bool = False) -> None:
                 lab_order_count += 1
 
             db.commit()
+
+        # ------------------------------------------------------------------ #
+        # Discharge summary (TTO discharge workflow)
+        #
+        # One signed & released discharge summary for the portal patient so the
+        # staff chart's "Discharge Summary" section and the patient's printable
+        # "Discharge" view both have a real document out of the box. It snapshots
+        # the patient's TTO (To Take Out) medications at the point of discharge.
+        # ------------------------------------------------------------------ #
+        summary_patient = patients[5]
+        discharge_encounter = (
+            db.query(Encounter)
+            .filter(
+                Encounter.patient_id == summary_patient.id,
+                Encounter.status == "closed",
+            )
+            .order_by(Encounter.visit_date.desc())
+            .first()
+        )
+        discharge_meds = (
+            db.query(Prescription)
+            .filter(
+                Prescription.encounter_id == discharge_encounter.id,
+                Prescription.is_tto.is_(True),
+            )
+            .all()
+        )
+        discharge_summary = DischargeSummary(
+            patient_id=summary_patient.id,
+            encounter_id=discharge_encounter.id,
+            author_user_id=doctor.id,
+            status="signed",
+            primary_diagnosis=discharge_encounter.diagnosis,
+            clinical_summary=(
+                "Reviewed in clinic for stage 1 hypertension. Blood pressure is "
+                "improving on therapy with no evidence of end-organ damage. "
+                "Discharged home in a stable condition."
+            ),
+            procedures_performed="Full blood count, renal profile and lipid panel.",
+            follow_up_plan=(
+                "GP review in 2 weeks with a home blood-pressure diary; repeat "
+                "renal profile in 4 weeks."
+            ),
+            red_flag_advice=(
+                "Seek urgent care if you develop chest pain, a severe headache, "
+                "visual disturbance or weakness on one side of the body."
+            ),
+            tto_medication_ids=[rx.id for rx in discharge_meds],
+            signed_at=now - timedelta(days=2),
+            signed_by_user_id=doctor.id,
+            released_to_patient_at=now - timedelta(days=2) + timedelta(hours=2),
+        )
+        db.add(discharge_summary)
+        db.commit()
+        db.refresh(discharge_summary)
 
         # ------------------------------------------------------------------ #
         # Rich vitals history for the portal patient (trend charts).
@@ -1653,6 +1730,11 @@ def seed(force: bool = False) -> None:
         print(
             f"  Peer blocks:  {len(PEER_BLOCKS_DATA)} "
             f"(BrightPath has blocked GraceWalker)"
+        )
+        tto_count = db.query(Prescription).filter(Prescription.is_tto.is_(True)).count()
+        print(
+            f"  Discharge:    1 signed & released summary, "
+            f"{tto_count} TTO medication(s); Warfarin active for the DDI demo"
         )
     finally:
         db.close()

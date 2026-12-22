@@ -304,10 +304,52 @@ class PrescriptionBase(BaseModel):
 
 
 class PrescriptionCreate(PrescriptionBase):
+    # "To Take Out"/discharge medication: flag for pharmacy verification before
+    # the patient leaves hospital.
+    is_tto: bool = False
     # When an allergy conflict is detected the caller must explicitly set this
     # to ``True`` to confirm they are prescribing despite the warning. Without
     # it the API responds ``409 Conflict`` and the UI surfaces the alert.
     override_allergy_warning: bool = False
+    # Drug-drug interaction (DDI) override. When the DDI engine flags a high-risk
+    # pair, the caller must set ``override_ddi=True`` *and* supply a clinical
+    # justification of at least 5 characters in ``override_ddi_reason``. The
+    # reason is stored on the prescription and an ``OVERRIDE_DDI_WARNING`` audit
+    # event is written.
+    override_ddi: bool = False
+    override_ddi_reason: Optional[str] = Field(
+        None,
+        max_length=500,
+        description="Clinical justification required to override a DDI warning",
+    )
+
+    @field_validator("override_ddi_reason")
+    @classmethod
+    def _clean_ddi_reason(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
+class DrugInteraction(BaseModel):
+    """One structured drug-drug interaction hit returned in a ``409`` body."""
+
+    severity: Literal["major", "moderate"]
+    risk: str
+    interaction: str
+    new_drug: str
+    interacting_medication: str
+    message: str
+    guidance: str
+
+
+class DrugInteractionDetail(BaseModel):
+    """Body of the ``409`` response when a new prescription triggers a DDI."""
+
+    error: Literal["drug_interaction"] = "drug_interaction"
+    message: str
+    interactions: List[DrugInteraction] = []
 
 
 class AllergyConflict(BaseModel):
@@ -335,6 +377,7 @@ class PrescriptionUpdate(BaseModel):
     duration_days: Optional[int] = Field(None, ge=0)
     inventory_item_id: Optional[int] = None
     quantity: Optional[int] = Field(None, ge=1)
+    is_tto: Optional[bool] = None
 
 
 class PrescriptionOut(PrescriptionBase):
@@ -342,8 +385,108 @@ class PrescriptionOut(PrescriptionBase):
     status: PrescriptionStatus = "pending"
     dispensed_by: Optional[int] = None
     dispensed_at: Optional[datetime] = None
+    is_tto: bool = False
+    pharmacy_verified_at: Optional[datetime] = None
+    ddi_override_reason: Optional[str] = None
     patient_name: Optional[str] = None
     patient_mrn: Optional[str] = None
+    model_config = ConfigDict(from_attributes=True)
+
+
+# --------------------------------------------------------------------------- #
+# Discharge summary (TTO / discharge workflow)
+# --------------------------------------------------------------------------- #
+DischargeSummaryStatus = Literal["draft", "signed"]
+
+
+class TtoMedicationOut(BaseModel):
+    """A "To Take Out" (discharge) medication as shown on a discharge summary."""
+
+    id: int
+    medication_name: str
+    dosage: Optional[str] = None
+    frequency: Optional[str] = None
+    duration_days: Optional[int] = None
+    is_tto: bool = True
+    model_config = ConfigDict(from_attributes=True)
+
+
+class DischargeSummaryBase(BaseModel):
+    primary_diagnosis: Optional[str] = None
+    clinical_summary: Optional[str] = None
+    procedures_performed: Optional[str] = None
+    follow_up_plan: Optional[str] = None
+    red_flag_advice: Optional[str] = None
+    tto_medication_ids: List[int] = []
+
+
+class DischargeSummaryCreate(DischargeSummaryBase):
+    """Create a draft discharge summary.
+
+    Any field left blank is auto-suggested server-side: ``primary_diagnosis``
+    from the patient's latest encounter and ``tto_medication_ids`` from their
+    active TTO prescriptions. ``encounter_id`` defaults to that latest encounter.
+    """
+
+    encounter_id: Optional[int] = None
+
+
+class DischargeSummaryUpdate(BaseModel):
+    primary_diagnosis: Optional[str] = None
+    clinical_summary: Optional[str] = None
+    procedures_performed: Optional[str] = None
+    follow_up_plan: Optional[str] = None
+    red_flag_advice: Optional[str] = None
+    tto_medication_ids: Optional[List[int]] = None
+    encounter_id: Optional[int] = None
+
+
+class SignDischargeSummaryIn(BaseModel):
+    """Sign (& optionally release) a discharge summary.
+
+    Signing locks the summary against further edits; ``release_to_patient``
+    (default ``True``) also stamps ``released_to_patient_at`` so it appears in
+    the patient portal.
+    """
+
+    release_to_patient: bool = True
+
+
+class DischargeSummaryOut(DischargeSummaryBase):
+    id: int
+    patient_id: int
+    encounter_id: Optional[int] = None
+    author_user_id: int
+    status: DischargeSummaryStatus = "draft"
+    signed_at: Optional[datetime] = None
+    signed_by_user_id: Optional[int] = None
+    signed_by_name: Optional[str] = None
+    released_to_patient_at: Optional[datetime] = None
+    created_at: datetime
+    updated_at: datetime
+    patient_name: Optional[str] = None
+    patient_mrn: Optional[str] = None
+    tto_medications: List[TtoMedicationOut] = []
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PortalDischargeSummaryOut(BaseModel):
+    """Patient-facing discharge summary (signed *and* released only).
+
+    The patient identity, author and encounter ids are intentionally omitted:
+    the caller *is* the patient.
+    """
+
+    id: int
+    primary_diagnosis: Optional[str] = None
+    clinical_summary: Optional[str] = None
+    procedures_performed: Optional[str] = None
+    follow_up_plan: Optional[str] = None
+    red_flag_advice: Optional[str] = None
+    signed_at: Optional[datetime] = None
+    released_to_patient_at: Optional[datetime] = None
+    created_at: datetime
+    tto_medications: List[TtoMedicationOut] = []
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -1319,6 +1462,8 @@ AuditAction = Literal[
     "MODERATE_COMMUNITY_POST",
     "HIDE_CIRCLE_MESSAGE",
     "EXPORT_FHIR",
+    "OVERRIDE_DDI_WARNING",
+    "SIGN_DISCHARGE_SUMMARY",
 ]
 
 
