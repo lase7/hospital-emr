@@ -234,5 +234,44 @@ deployment should swap it for Redis pub/sub. Sending over REST
 message out to every connected participant, so both transports always agree —
 and the React client de-duplicates by message id in case it sees both.
 
+## Nurse Workspace (Stage 6)
+
+Two ward-facing additions in `routers/emar.py` and `routers/nursing.py`: the
+**eMAR** (electronic Medication Administration Record) and **SBAR shift
+handovers** with an acuity-sorted **Nursing Ward Board**. Both are clinical-only
+(`super_admin`, `admin`, `doctor`, `nurse`); any other role gets a `403`.
+
+### eMAR — medication administration (`routers/emar.py`)
+
+| Method | Path | Purpose |
+| ------ | ---- | ------- |
+| `GET`  | `/patients/{id}/emar` | Active prescriptions (open encounters only) with their dose history, newest first |
+| `POST` | `/patients/{id}/emar` | Record one dose event (`prescription_id`, `status`, `dose_given`, `notes`) |
+
+`status` is one of `given`, `refused`, `held`, `missed`. The write path is
+defensive by design:
+
+* The prescription must belong to the patient (`400`) and sit on an **open**
+  encounter (`400`); an unknown prescription or patient is a `404`.
+* A `refused` or `held` dose **must** carry a reason in `notes` (`400`
+  otherwise) — a withheld dose always has to explain itself.
+* Every successful write is recorded in the audit trail as
+  `LOG_EMAR_ADMINISTRATION`.
+
+### SBAR handovers + Ward Board (`routers/nursing.py`)
+
+| Method  | Path | Purpose |
+| ------- | ---- | ------- |
+| `GET`   | `/nursing/ward-board` | Admitted patients (open encounters) ranked by NEWS2 acuity, most acute first |
+| `GET`   | `/nursing/handovers` | SBAR handovers (`?patient_id=`, `?unacknowledged_only=`) |
+| `POST`  | `/nursing/handovers` | Write an SBAR handover (`patient_id`, `shift`, `situation`, `background`, `assessment`, `recommendation`) |
+| `PATCH` | `/nursing/handovers/{id}/acknowledge` | Incoming nurse signs off a handover (idempotent) |
+
+Each ward-board row bundles the head-to-toe picture a ward nurse needs at a
+glance: acuity (`news2_score` / `news2_risk` / `escalation`), allergies,
+`active_medication_count`, `last_medication_administered_at` and
+`has_unacknowledged_handover`. A handover stays "pending" (and keeps flagging
+its patient on the board) until acknowledged.
+
 
 

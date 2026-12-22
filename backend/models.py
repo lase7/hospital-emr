@@ -89,6 +89,18 @@ class Patient(Base):
         back_populates="patient",
         cascade="all, delete-orphan",
     )
+    # Nurse Workspace: eMAR administrations + SBAR handovers are attached to the
+    # patient so deleting a chart cleanly cascades them away.
+    medication_administrations = relationship(
+        "MedicationAdministration",
+        back_populates="patient",
+        cascade="all, delete-orphan",
+    )
+    nursing_handovers = relationship(
+        "NursingHandover",
+        back_populates="patient",
+        cascade="all, delete-orphan",
+    )
 
     def __repr__(self) -> str:  # pragma: no cover - debug helper
         return f"<Patient id={self.id} mrn={self.mrn!r} name={self.first_name} {self.last_name}>"
@@ -255,6 +267,12 @@ class Prescription(Base):
 
     encounter = relationship("Encounter", back_populates="prescriptions")
     inventory_item = relationship("InventoryItem")
+    administrations = relationship(
+        "MedicationAdministration",
+        back_populates="prescription",
+        cascade="all, delete-orphan",
+        order_by="MedicationAdministration.administered_at",
+    )
 
     @property
     def patient_name(self):
@@ -271,6 +289,122 @@ class Prescription(Base):
 
     def __repr__(self) -> str:  # pragma: no cover - debug helper
         return f"<Prescription id={self.id} medication={self.medication_name!r} status={self.status!r}>"
+
+
+# --------------------------------------------------------------------------- #
+# Nurse Workspace
+#
+# Two ward-facing additions that sit alongside the clinical chart:
+#
+#   * ``MedicationAdministration`` — the eMAR (electronic Medication
+#     Administration Record). Every dose given to (or refused / held / missed
+#     for) a patient is one immutable row here, linked to the prescription it
+#     was administered against. A refusal or hold must carry a clinical reason
+#     in ``notes`` (enforced in the eMAR router).
+#   * ``NursingHandover`` — an SBAR (Situation / Background / Assessment /
+#     Recommendation) shift handover note. A handover stays "pending" on the
+#     ward board until the incoming nurse acknowledges it.
+# --------------------------------------------------------------------------- #
+class MedicationAdministration(Base):
+    """One eMAR entry: a single dose event for a prescription."""
+
+    __tablename__ = "medication_administrations"
+
+    id = Column(Integer, primary_key=True, index=True)
+    prescription_id = Column(
+        Integer, ForeignKey("prescriptions.id"), nullable=False, index=True
+    )
+    # Denormalised so the ward board / portal can scope administrations by
+    # patient without joining back through the encounter.
+    patient_id = Column(
+        Integer, ForeignKey("patients.id"), nullable=False, index=True
+    )
+    administered_by_user_id = Column(
+        Integer, ForeignKey("users.id"), nullable=False, index=True
+    )
+    # status in {"given", "refused", "held", "missed"}
+    status = Column(String, nullable=False, default="given", index=True)
+    # The dose actually administered (may differ from the prescribed dosage).
+    dose_given = Column(String, nullable=True)
+    # Clinical reason / note. Required for ``refused`` and ``held``.
+    notes = Column(Text, nullable=True)
+    administered_at = Column(DateTime, default=utcnow, nullable=False, index=True)
+
+    prescription = relationship("Prescription", back_populates="administrations")
+    patient = relationship("Patient", back_populates="medication_administrations")
+    administered_by = relationship("User", foreign_keys=[administered_by_user_id])
+
+    @property
+    def administered_by_name(self):
+        return self.administered_by.full_name if self.administered_by is not None else None
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return (
+            f"<MedicationAdministration id={self.id} "
+            f"prescription_id={self.prescription_id} status={self.status!r}>"
+        )
+
+
+class NursingHandover(Base):
+    """An SBAR shift handover note for a patient.
+
+    Written by the outgoing nurse and acknowledged by the incoming shift
+    (``acknowledged_at`` / ``acknowledged_by_user_id``); until acknowledged it
+    is flagged on the Nursing Ward Board so nothing is lost between shifts.
+    """
+
+    __tablename__ = "nursing_handovers"
+
+    id = Column(Integer, primary_key=True, index=True)
+    patient_id = Column(Integer, ForeignKey("patients.id"), nullable=False, index=True)
+    author_user_id = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    # shift in {"day", "evening", "night"}
+    shift = Column(String, nullable=False, default="day", index=True)
+    situation = Column(Text, nullable=False)
+    background = Column(Text, nullable=False)
+    assessment = Column(Text, nullable=False)
+    recommendation = Column(Text, nullable=False)
+    acknowledged_by_user_id = Column(
+        Integer, ForeignKey("users.id"), nullable=True
+    )
+    acknowledged_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False, index=True)
+
+    patient = relationship("Patient", back_populates="nursing_handovers")
+    author = relationship("User", foreign_keys=[author_user_id])
+    acknowledged_by = relationship("User", foreign_keys=[acknowledged_by_user_id])
+
+    @property
+    def patient_name(self):
+        if self.patient is None:
+            return None
+        return f"{self.patient.first_name} {self.patient.last_name}"
+
+    @property
+    def patient_mrn(self):
+        return self.patient.mrn if self.patient is not None else None
+
+    @property
+    def author_name(self):
+        return self.author.full_name if self.author is not None else None
+
+    @property
+    def acknowledged_by_name(self):
+        return (
+            self.acknowledged_by.full_name
+            if self.acknowledged_by is not None
+            else None
+        )
+
+    @property
+    def is_acknowledged(self) -> bool:
+        return self.acknowledged_at is not None
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return (
+            f"<NursingHandover id={self.id} patient_id={self.patient_id} "
+            f"shift={self.shift!r} acknowledged={self.is_acknowledged}>"
+        )
 
 
 class DischargeSummary(Base):

@@ -1,4 +1,5 @@
 import {
+  BedDouble,
   BookHeart,
   CalendarClock,
   ClipboardList,
@@ -37,6 +38,7 @@ export const NAV_ITEMS = [
   // Staff console.
   { to: '/dashboard', label: 'Dashboard', icon: LayoutDashboard, end: true, group: 'clinical', permission: 'viewStaffDashboard' },
   { to: '/worklist', label: 'Clinical Worklist', icon: ListChecks, group: 'clinical', permission: 'viewWorklist' },
+  { to: '/nursing', label: 'Ward Board', icon: BedDouble, group: 'clinical', permission: 'viewNursing' },
   { to: '/patients', label: 'Patients', icon: Users, group: 'clinical', permission: 'viewPatients' },
   { to: '/appointments', label: 'Appointments', icon: CalendarClock, group: 'clinical', permission: 'viewAppointments' },
   { to: '/messages', label: 'Messages', icon: MessagesSquare, group: 'clinical', permission: 'viewMessages', badgeKey: 'messages' },

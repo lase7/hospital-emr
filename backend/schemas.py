@@ -1461,9 +1461,10 @@ AuditAction = Literal[
     "TOGGLE_CONFIDENTIAL",
     "MODERATE_COMMUNITY_POST",
     "HIDE_CIRCLE_MESSAGE",
-    "EXPORT_FHIR",
+        "EXPORT_FHIR",
     "OVERRIDE_DDI_WARNING",
     "SIGN_DISCHARGE_SUMMARY",
+    "LOG_EMAR_ADMINISTRATION",
 ]
 
 
@@ -1536,3 +1537,126 @@ class EncounterConfidentialityUpdate(BaseModel):
     """Staff toggle for a clinical note's confidentiality."""
 
     is_confidential: bool
+
+
+# --------------------------------------------------------------------------- #
+# Nurse Workspace (Stage 6)
+#
+#   * eMAR  — the electronic Medication Administration Record. ``GET`` returns a
+#     patient's active prescriptions bundled with their administration history;
+#     ``POST`` records one dose event. A refusal / hold must carry a reason.
+#   * Nursing handover — SBAR shift notes plus the acuity-sorted Ward Board of
+#     admitted (open-encounter) patients, so a nurse's first screen answers "who
+#     needs me most?".
+#
+# Every route is clinical-only (super_admin / admin / doctor / nurse).
+# --------------------------------------------------------------------------- #
+MedicationStatus = Literal["given", "refused", "held", "missed"]
+Shift = Literal["day", "evening", "night"]
+
+
+class MedicationAdministrationCreate(BaseModel):
+    """A nurse logging one dose event against a prescription (eMAR)."""
+
+    prescription_id: int
+    status: MedicationStatus = "given"
+    dose_given: Optional[str] = Field(None, max_length=100)
+    # Required (enforced by the router with a 400) when ``status`` is ``refused``
+    # or ``held`` so the clinical reason is always captured.
+    notes: Optional[str] = Field(None, max_length=1000)
+    administered_at: Optional[datetime] = None
+
+    @field_validator("dose_given", "notes")
+    @classmethod
+    def _clean_text(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
+
+class MedicationAdministrationOut(BaseModel):
+    id: int
+    prescription_id: int
+    patient_id: int
+    administered_by_user_id: int
+    administered_by_name: Optional[str] = None
+    status: MedicationStatus = "given"
+    dose_given: Optional[str] = None
+    notes: Optional[str] = None
+    administered_at: datetime
+    model_config = ConfigDict(from_attributes=True)
+
+
+class EmarEntryOut(BaseModel):
+    """One active prescription on the eMAR, with its recent dose history."""
+
+    prescription: PrescriptionOut
+    administrations: List[MedicationAdministrationOut] = []
+    last_administered_at: Optional[datetime] = None
+    last_status: Optional[MedicationStatus] = None
+
+
+class NursingHandoverCreate(BaseModel):
+    """A nurse writing an SBAR shift handover for a patient."""
+
+    patient_id: int
+    shift: Shift = "day"
+    situation: str = Field(..., min_length=1, max_length=2000)
+    background: str = Field(..., min_length=1, max_length=2000)
+    assessment: str = Field(..., min_length=1, max_length=2000)
+    recommendation: str = Field(..., min_length=1, max_length=2000)
+
+    @field_validator("situation", "background", "assessment", "recommendation")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("SBAR fields must not be blank")
+        return cleaned
+
+
+class NursingHandoverOut(BaseModel):
+    id: int
+    patient_id: int
+    patient_name: Optional[str] = None
+    patient_mrn: Optional[str] = None
+    author_user_id: int
+    author_name: Optional[str] = None
+    shift: Shift = "day"
+    situation: str
+    background: str
+    assessment: str
+    recommendation: str
+    acknowledged_by_user_id: Optional[int] = None
+    acknowledged_by_name: Optional[str] = None
+    acknowledged_at: Optional[datetime] = None
+    is_acknowledged: bool = False
+    created_at: datetime
+    model_config = ConfigDict(from_attributes=True)
+
+
+class WardBoardRowOut(BaseModel):
+    """One admitted/active patient on the Nursing Ward Board.
+
+    Ordered most-acute first (latest NEWS2 score descending) so a nurse's first
+    screen answers "who needs me most?". Bundles the head-to-toe picture a ward
+    nurse needs at a glance: acuity, allergies, active medication load, last
+    medication given, and whether a shift handover is still awaiting sign-off.
+    """
+
+    patient_id: int
+    patient_name: str
+    patient_mrn: str
+    encounter_id: Optional[int] = None
+    encounter_status: Optional[EncounterStatus] = None
+    news2_score: int = 0
+    news2_risk: Optional[News2Risk] = None
+    news2_risk_label: Optional[str] = None
+    news2: Optional[News2Out] = None
+    escalation: bool = False
+    allergies: Optional[str] = None
+    has_allergies: bool = False
+    active_medication_count: int = 0
+    last_medication_administered_at: Optional[datetime] = None
+    has_unacknowledged_handover: bool = False

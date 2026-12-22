@@ -72,6 +72,9 @@ export const PERMISSIONS = {
   viewMoodAlerts: ['super_admin', 'admin', 'doctor', 'nurse'],
   // Doctor clinical worklist: patients ranked by NEWS2 early-warning acuity.
   viewWorklist: ['super_admin', 'admin', 'doctor', 'nurse'],
+  // Nurse Workspace: the ward board + SBAR handovers + the eMAR. Ward-facing
+  // clinical roles only (a patient/storekeeper/lab tech/pharmacist gets a 403).
+  viewNursing: ['super_admin', 'admin', 'doctor', 'nurse'],
   // Discharge summary / TTO workflow (clinical documentation).
   viewDischargeSummary: [
     'super_admin',

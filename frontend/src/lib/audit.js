@@ -16,6 +16,7 @@ export const AUDIT_ACTIONS = {
   EXPORT_FHIR: { label: 'Exported FHIR health record', tone: 'blue' },
   OVERRIDE_DDI_WARNING: { label: 'Overrode drug-interaction warning', tone: 'red' },
   SIGN_DISCHARGE_SUMMARY: { label: 'Signed discharge summary', tone: 'green' },
+  LOG_EMAR_ADMINISTRATION: { label: 'Recorded a medication dose (eMAR)', tone: 'blue' },
 }
 
 /** All action codes, for populating filter dropdowns. */

@@ -11,11 +11,13 @@ from routers import (
     circles,
     community,
     discharge,
+    emar,
     encounters,
     inventory,
     invoices,
     lab,
     messaging,
+    nursing,
     patients,
     payments,
     pharmacy,
@@ -55,6 +57,9 @@ app.include_router(vitals.router)
 app.include_router(worklist.router)
 app.include_router(prescriptions.router)
 app.include_router(discharge.router)
+# Nurse Workspace (Stage 6): eMAR + SBAR handover / ward board.
+app.include_router(emar.router)
+app.include_router(nursing.router)
 app.include_router(lab.router)
 app.include_router(pharmacy.router)
 app.include_router(inventory.router)

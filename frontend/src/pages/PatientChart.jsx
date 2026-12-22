@@ -26,6 +26,7 @@ import NewEncounterForm from '../components/NewEncounterForm'
 import VitalsForm from '../components/VitalsForm'
 import PrescriptionForm from '../components/PrescriptionForm'
 import DischargeSummarySection from '../components/DischargeSummarySection'
+import EmarSection from '../components/EmarSection'
 import VitalTrendChart from '../components/VitalTrendChart'
 import { News2Badge, News2Detail, VitalFlagList, VitalReadingBadge, VitalSeverityBadge } from '../components/VitalSafetyBadge'
 import { useAuth } from '../context/AuthContext'
@@ -92,6 +93,8 @@ export default function PatientChart() {
   const canExportFhir = can(user?.role, 'viewPatients')
   const canManageConfidentiality = canManageEncounter
   const canViewDischarge = can(user?.role, 'viewDischargeSummary')
+  // The eMAR tab (record medication doses) is part of the Nurse Workspace.
+  const canViewEmar = can(user?.role, 'viewNursing')
 
   const [patient, setPatient] = useState(null)
   const [encounters, setEncounters] = useState([])
@@ -545,6 +548,11 @@ export default function PatientChart() {
           patient={patient}
           prescriptions={allPrescriptions}
         />
+      ) : null}
+
+      {/* eMAR — record medication doses (Nurse Workspace). */}
+      {canViewEmar ? (
+        <EmarSection patientId={Number(patientId)} onRecorded={loadChart} />
       ) : null}
 
       {/* Data-entry modals */}

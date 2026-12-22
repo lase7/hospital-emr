@@ -67,6 +67,12 @@ Warfarin prescription (so prescribing an NSAID such as Ibuprofen triggers a
 "major" drug-drug interaction alert), TTO (To Take Out / discharge) medications
 flagged with ``is_tto``, and one signed & released :class:`DischargeSummary` for
 the portal patient so the printable discharge view is populated.
+
+For the Nurse Workspace (Stage 6) the open ward carries three realistic eMAR
+dose events (one given, one refused and one held, both with a clinical reason)
+and two SBAR shift handovers (one signed off, one still awaiting the incoming
+nurse) so both the eMAR tab on the patient chart and the acuity-sorted Nursing
+Ward Board are populated the moment the app starts.
 """
 import argparse
 from datetime import date, timedelta
@@ -89,8 +95,10 @@ from models import (
     Invoice,
     LabOrder,
     Lounge,
+    MedicationAdministration,
     Message,
     MoodCheckIn,
+    NursingHandover,
     Patient,
     Payment,
     PeerBlock,
@@ -1597,6 +1605,138 @@ def seed(force: bool = False) -> None:
         db.commit()
 
         # ------------------------------------------------------------------ #
+        # Nurse Workspace (Stage 6): eMAR administrations + SBAR handovers
+        #
+        # A few realistic dose events on the open ward (including a *refused*
+        # dose with a clinical reason) so the eMAR tab has history, plus two
+        # SBAR shift handovers -- one already signed off and one still awaiting
+        # the incoming nurse -- so the Ward Board's "handover pending" flag is
+        # demonstrable out of the box.
+        # ------------------------------------------------------------------ #
+        nurse_user = users["nurse"]
+
+        def _open_prescription(patient, medication):
+            """The patient's open-encounter prescription for ``medication``."""
+            return (
+                db.query(Prescription)
+                .join(Encounter, Prescription.encounter_id == Encounter.id)
+                .filter(
+                    Encounter.patient_id == patient.id,
+                    Encounter.status == "open",
+                    Prescription.medication_name == medication,
+                )
+                .order_by(Prescription.id.desc())
+                .first()
+            )
+
+        medication_admin_specs = [
+            # (patient, medication, status, dose_given, notes, minutes_ago)
+            (patients[0], "Atorvastatin", "given", "20 mg", None, 180),
+            (
+                patients[0],
+                "Warfarin",
+                "refused",
+                None,
+                "Patient declined this dose \u2014 awaiting an updated INR "
+                "before taking another anticoagulant.",
+                90,
+            ),
+            (
+                patients[4],
+                "Ibuprofen",
+                "held",
+                None,
+                "Held: patient reported epigastric pain; reviewed for possible "
+                "gastritis.",
+                45,
+            ),
+        ]
+        medication_admin_count = 0
+        for (
+            patient,
+            medication,
+            admin_status,
+            dose_given,
+            notes,
+            minutes_ago,
+        ) in medication_admin_specs:
+            prescription = _open_prescription(patient, medication)
+            if prescription is None:
+                continue
+            db.add(
+                MedicationAdministration(
+                    prescription_id=prescription.id,
+                    patient_id=patient.id,
+                    administered_by_user_id=nurse_user.id,
+                    status=admin_status,
+                    dose_given=dose_given,
+                    notes=notes,
+                    administered_at=now - timedelta(minutes=minutes_ago),
+                )
+            )
+            medication_admin_count += 1
+        db.commit()
+
+        handover_specs = [
+            # (patient, shift, situation, background, assessment,
+            #  recommendation, acknowledged?)
+            (
+                patients[0],
+                "night",
+                "Reports chest tightness at rest with new shortness of breath "
+                "overnight.",
+                "Known stable angina on aspirin, atorvastatin and warfarin. "
+                "NEWS2 has risen on the latest round of observations.",
+                "Possible unstable angina \u2014 vitals trending worse and the "
+                "patient looks uncomfortable.",
+                "Please review for an ECG and serial troponins, and keep "
+                "continuous SpO2 monitoring overnight.",
+                False,
+            ),
+            (
+                patients[4],
+                "day",
+                "Persistent sore throat with painful swallowing; pain 4/10 at "
+                "rest.",
+                "Acute viral pharyngitis, started regular ibuprofen and "
+                "paracetamol; throat swab still pending.",
+                "Comfort measures and analgesia are working; observations are "
+                "reassuring.",
+                "Continue analgesia, encourage oral fluids and chase the throat "
+                "swab in the morning.",
+                True,
+            ),
+        ]
+        handover_count = 0
+        for (
+            patient,
+            shift,
+            situation,
+            background,
+            assessment,
+            recommendation,
+            acknowledged,
+        ) in handover_specs:
+            db.add(
+                NursingHandover(
+                    patient_id=patient.id,
+                    author_user_id=nurse_user.id,
+                    shift=shift,
+                    situation=situation,
+                    background=background,
+                    assessment=assessment,
+                    recommendation=recommendation,
+                    acknowledged_by_user_id=nurse_user.id if acknowledged else None,
+                    acknowledged_at=(
+                        now - timedelta(hours=6) if acknowledged else None
+                    ),
+                    created_at=now - timedelta(hours=8),
+                )
+            )
+            handover_count += 1
+        db.commit()
+
+        # ------------------------------------------------------------------ #
         # Security & Compliance: audit trail
         #
         # Seed a handful of realistic access events so the staff Audit Log table
@@ -1735,6 +1875,15 @@ def seed(force: bool = False) -> None:
         print(
             f"  Discharge:    1 signed & released summary, "
             f"{tto_count} TTO medication(s); Warfarin active for the DDI demo"
+        )
+        pending_handovers = sum(1 for spec in handover_specs if not spec[6])
+        print(
+            f"  Nurse eMAR:   {medication_admin_count} dose event(s) "
+            "(1 given, 1 refused, 1 held)"
+        )
+        print(
+            f"  SBAR:         {handover_count} handover(s) "
+            f"({pending_handovers} awaiting sign-off) -> /nursing/ward-board"
         )
     finally:
         db.close()

@@ -6,6 +6,7 @@ import Layout from './components/Layout'
 import Login from './pages/Login'
 import Dashboard from './pages/Dashboard'
 import ClinicalWorklist from './pages/ClinicalWorklist'
+import NursingWardBoard from './pages/NursingWardBoard'
 import PatientDirectory from './pages/PatientDirectory'
 import PatientChart from './pages/PatientChart'
 import LabQueue from './pages/LabQueue'
@@ -66,6 +67,15 @@ export default function App() {
                 element={
                   <RoleGuard permission="viewWorklist">
                     <ClinicalWorklist />
+                  </RoleGuard>
+                }
+              />
+              {/* Nursing ward board: acuity-sorted admitted patients + SBAR. */}
+              <Route
+                path="/nursing"
+                element={
+                  <RoleGuard permission="viewNursing">
+                    <NursingWardBoard />
                   </RoleGuard>
                 }
               />
