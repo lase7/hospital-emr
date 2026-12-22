@@ -28,6 +28,8 @@ import PrescriptionForm from '../components/PrescriptionForm'
 import DischargeSummarySection from '../components/DischargeSummarySection'
 import EmarSection from '../components/EmarSection'
 import VitalTrendChart from '../components/VitalTrendChart'
+import PharmacyStatusBadge from '../components/PharmacyStatusBadge'
+import PharmacyInlineActions from '../components/PharmacyInlineActions'
 import { News2Badge, News2Detail, VitalFlagList, VitalReadingBadge, VitalSeverityBadge } from '../components/VitalSafetyBadge'
 import { useAuth } from '../context/AuthContext'
 import { can } from '../lib/roles'
@@ -95,6 +97,8 @@ export default function PatientChart() {
   const canViewDischarge = can(user?.role, 'viewDischargeSummary')
   // The eMAR tab (record medication doses) is part of the Nurse Workspace.
   const canViewEmar = can(user?.role, 'viewNursing')
+  // Pharmacist screening actions (verify / query / dispense) are pharmacist-only.
+  const canScreenPharmacy = can(user?.role, 'screenPrescriptions')
 
   const [patient, setPatient] = useState(null)
   const [encounters, setEncounters] = useState([])
@@ -189,6 +193,13 @@ export default function PatientChart() {
     } catch (err) {
       setError(getErrorMessage(err))
     }
+  }
+
+  // Called after a pharmacist screens a prescription from the chart; refreshes
+  // the encounter cards so the new pharmacy state is reflected immediately.
+  async function handlePharmacyChanged(message) {
+    if (message) setBanner(message)
+    await loadChart()
   }
 
   // Flatten all vitals across encounters, newest first.
@@ -382,9 +393,11 @@ export default function PatientChart() {
                     prescriptions={rxByEncounter[enc.id] ?? []}
                     canManage={canManageEncounter}
                     canManageConfidentiality={canManageConfidentiality}
+                    canScreenPharmacy={canScreenPharmacy}
                     onAddVitals={() => setVitalsModalEncounter(enc)}
                     onAddPrescription={() => setRxModalEncounter(enc)}
                     onToggleConfidential={() => handleToggleConfidentiality(enc)}
+                    onPharmacyChanged={handlePharmacyChanged}
                   />
                 ))}
               </ul>
@@ -585,9 +598,11 @@ function EncounterCard({
   prescriptions,
   canManage,
   canManageConfidentiality,
+  canScreenPharmacy,
   onAddVitals,
   onAddPrescription,
   onToggleConfidential,
+  onPharmacyChanged,
 }) {
   const latest = vitals[0]
   return (
@@ -714,6 +729,12 @@ function EncounterCard({
                 className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
               >
                 <span className="font-medium text-slate-700">{rx.medication_name}</span>
+                <PharmacyStatusBadge status={rx.pharmacy_status} className="ml-1.5" />
+                <PharmacyInlineActions
+                  prescription={rx}
+                  canScreen={canScreenPharmacy}
+                  onChanged={onPharmacyChanged}
+                />
                 {rx.dosage ? <span className="text-slate-500"> · {rx.dosage}</span> : null}
                 {rx.frequency ? (
                   <span className="text-slate-400"> · {rx.frequency}</span>
@@ -732,6 +753,15 @@ function EncounterCard({
                     title={`Pharmacy verified ${formatDateTime(rx.pharmacy_verified_at)}`}
                   >
                     ✓ verified
+                  </span>
+                ) : null}
+                {rx.pharmacy_query_note ? (
+                  <span className="mt-1.5 flex w-full items-start gap-1.5 rounded-md bg-rose-50 px-2 py-1 text-[11px] text-rose-700">
+                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      <span className="font-semibold">Queried by pharmacy:</span>{" "}
+                      {rx.pharmacy_query_note}
+                    </span>
                   </span>
                 ) : null}
               </li>

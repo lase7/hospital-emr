@@ -10,7 +10,7 @@ import NursingWardBoard from './pages/NursingWardBoard'
 import PatientDirectory from './pages/PatientDirectory'
 import PatientChart from './pages/PatientChart'
 import LabQueue from './pages/LabQueue'
-import PharmacyQueue from './pages/PharmacyQueue'
+import Pharmacy from './pages/Pharmacy'
 import InventoryStore from './pages/InventoryStore'
 import AdminUsers from './pages/AdminUsers'
 import PortalOverview from './pages/PortalOverview'
@@ -197,7 +197,7 @@ export default function App() {
                 path="/pharmacy"
                 element={
                   <RoleGuard permission="viewPharmacy">
-                    <PharmacyQueue />
+                    <Pharmacy />
                   </RoleGuard>
                 }
               />

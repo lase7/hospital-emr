@@ -44,6 +44,9 @@ export const PERMISSIONS = {
   enterLabResults: ['super_admin', 'admin', 'lab_tech'],
   viewPharmacy: ['super_admin', 'admin', 'doctor', 'nurse', 'pharmacist'],
   dispense: ['super_admin', 'admin', 'pharmacist'],
+  // Pharmacist Clinical Screening Workspace: verify / query / dispense a
+  // prescription (the safety-gated workflow). Pharmacists + the admins above them.
+  screenPrescriptions: ['super_admin', 'admin', 'pharmacist'],
   viewInventory: ['super_admin', 'admin', 'storekeeper', 'pharmacist', 'doctor', 'nurse'],
   manageInventory: ['super_admin', 'admin', 'storekeeper'],
   manageUsers: ['super_admin', 'admin'],

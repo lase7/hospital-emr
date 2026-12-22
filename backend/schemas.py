@@ -20,6 +20,8 @@ EncounterStatus = Literal["open", "closed"]
 Gender = Literal["male", "female", "other"]
 LabStatus = Literal["pending", "completed"]
 PrescriptionStatus = Literal["pending", "dispensed"]
+# Pharmacy screening workflow state for a prescription.
+PharmacyStatus = Literal["pending_screen", "verified", "queried", "dispensed"]
 
 
 # --------------------------------------------------------------------------- #
@@ -383,14 +385,104 @@ class PrescriptionUpdate(BaseModel):
 class PrescriptionOut(PrescriptionBase):
     id: int
     status: PrescriptionStatus = "pending"
+    # ``dispensed_by`` is retained for backward compatibility; the spec-named
+    # ``dispensed_by_user_id`` mirrors it (both resolve to the same column).
     dispensed_by: Optional[int] = None
+    dispensed_by_user_id: Optional[int] = None
     dispensed_at: Optional[datetime] = None
     is_tto: bool = False
+    # Pharmacy screening workflow.
+    pharmacy_status: PharmacyStatus = "pending_screen"
     pharmacy_verified_at: Optional[datetime] = None
+    pharmacy_verified_by_user_id: Optional[int] = None
+    pharmacy_query_note: Optional[str] = None
+    dispense_quantity: Optional[int] = None
+    batch_number: Optional[str] = None
     ddi_override_reason: Optional[str] = None
     patient_name: Optional[str] = None
     patient_mrn: Optional[str] = None
     model_config = ConfigDict(from_attributes=True)
+
+
+class PrescriptionQueryIn(BaseModel):
+    """A pharmacist's query back to the prescriber (why a script is on hold).
+
+    ``query_note`` is intentionally validated in the router so an empty or
+    too-short reason returns ``400 Bad Request`` rather than a schema ``422``.
+    """
+
+    query_note: Optional[str] = Field(None, max_length=500)
+
+
+class PrescriptionDispenseIn(BaseModel):
+    """Optional dispensing detail captured as a verified prescription leaves.
+
+    When ``dispense_quantity`` is supplied its stock is reconciled against the
+    matching inventory item; ``batch_number`` is recorded for recall traceability.
+    """
+
+    dispense_quantity: Optional[int] = Field(None, ge=1)
+    batch_number: Optional[str] = Field(None, max_length=100)
+
+
+class PharmacyQueryRequest(BaseModel):
+    """A pharmacist's query back to the prescriber (why a script is on hold).
+
+    The ``query_note`` must be at least 5 characters so the prescriber receives
+    a meaningful clinical reason.
+    """
+
+    query_note: str = Field(..., min_length=5, max_length=500)
+
+
+class PharmacyDispenseRequest(BaseModel):
+    """Optional dispensing detail captured as a verified prescription leaves.
+
+    When ``dispense_quantity`` is supplied its stock is reconciled against the
+    matching inventory item; ``batch_number`` is recorded for recall traceability.
+    """
+
+    dispense_quantity: Optional[int] = Field(None, ge=1)
+    batch_number: Optional[str] = Field(None, max_length=100)
+
+
+class PharmacyQueueItemOut(BaseModel):
+    """A prescription as it appears on the pharmacist's screening queue.
+
+    Enriched with the clinical context a pharmacist needs to screen safely: the
+    patient's name / MRN / recorded allergies, their latest NEWS2 risk band, the
+    prescribing doctor, the matching inventory item (with live stock) and the
+    full pharmacy workflow state.
+    """
+
+    id: int
+    encounter_id: int
+    patient_name: Optional[str] = None
+    patient_mrn: Optional[str] = None
+    allergies: Optional[str] = None
+    news2_risk: Optional[News2Risk] = None
+    medication_name: str
+    dosage: Optional[str] = None
+    frequency: Optional[str] = None
+    duration_days: Optional[int] = None
+    quantity: int = 1
+    is_tto: bool = False
+    status: PrescriptionStatus = "pending"
+    pharmacy_status: PharmacyStatus = "pending_screen"
+    prescriber_name: Optional[str] = None
+    ddi_override_reason: Optional[str] = None
+    pharmacy_query_note: Optional[str] = None
+    pharmacy_verified_at: Optional[datetime] = None
+    pharmacy_verified_by_user_id: Optional[int] = None
+    dispensed_at: Optional[datetime] = None
+    dispensed_by_user_id: Optional[int] = None
+    dispensed_by_name: Optional[str] = None
+    dispense_quantity: Optional[int] = None
+    batch_number: Optional[str] = None
+    inventory_item_id: Optional[int] = None
+    inventory_item_name: Optional[str] = None
+    inventory_stock: Optional[int] = None
+    inventory_low_stock: Optional[bool] = None
 
 
 # --------------------------------------------------------------------------- #
@@ -1465,6 +1557,9 @@ AuditAction = Literal[
     "OVERRIDE_DDI_WARNING",
     "SIGN_DISCHARGE_SUMMARY",
     "LOG_EMAR_ADMINISTRATION",
+    "VERIFY_PRESCRIPTION",
+    "QUERY_PRESCRIPTION",
+    "DISPENSE_PRESCRIPTION",
 ]
 
 

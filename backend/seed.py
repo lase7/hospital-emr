@@ -73,6 +73,13 @@ dose events (one given, one refused and one held, both with a clinical reason)
 and two SBAR shift handovers (one signed off, one still awaiting the incoming
 nurse) so both the eMAR tab on the patient chart and the acuity-sorted Nursing
 Ward Board are populated the moment the app starts.
+
+For the Pharmacist Clinical Screening Workspace the prescriptions are spread
+across every workflow state -- ``pending_screen`` (including a prescription with
+a documented drug-interaction override), ``queried`` (with a clinical reason),
+``verified`` (a TTO discharge antibiotic ready to hand out) and ``dispensed``
+(with the dispensing pharmacist, quantity and batch number) -- so the tabbed
+``/pharmacy`` console has realistic content the moment the app starts.
 """
 import argparse
 from datetime import date, timedelta
@@ -688,6 +695,7 @@ def seed(force: bool = False) -> None:
             db.refresh(user)
 
         doctor = users["doctor"]
+        pharmacist = users["pharmacist"]
         lab_tech = users["lab_tech"]
         patient_user = users["patient"]
 
@@ -826,6 +834,35 @@ def seed(force: bool = False) -> None:
         # Encounters + vitals + prescriptions + lab orders
         # ------------------------------------------------------------------ #
         now = utcnow()
+
+        # Pharmacy screening overrides, keyed by (encounter index, medication), so
+        # the pharmacist workspace opens with a realistic mix of prescriptions in
+        # every workflow state (pending_screen / queried / verified / dispensed).
+        pharmacy_overrides = {
+            # A documented DDI override: aspirin continued next to warfarin.
+            (0, "Aspirin"): {
+                "pharmacy_status": "pending_screen",
+                "ddi_override_reason": (
+                    "Continued for secondary prevention alongside warfarin; "
+                    "bleeding risk accepted with gastric protection and INR checks."
+                ),
+            },
+            # TTO discharge antibiotic, already clinically verified by pharmacy and
+            # waiting to be handed out.
+            (1, "Amoxicillin"): {"pharmacy_status": "verified"},
+            # Paracetamol for the same closed encounter was dispensed on the day.
+            (1, "Paracetamol"): {"pharmacy_status": "dispensed"},
+            # A prescription the pharmacist flagged back to the prescriber.
+            (3, "Metformin"): {
+                "pharmacy_status": "queried",
+                "pharmacy_query_note": (
+                    "Dose appears high next to the last recorded eGFR - please "
+                    "confirm renal function and the intended dose."
+                ),
+            },
+            # The portal patient's discharge antihypertensive was supplied on exit.
+            (6, "Lisinopril"): {"pharmacy_status": "dispensed"},
+        }
 
         encounters_spec = [
             # (patient, days_ago, complaint, diagnosis, status, vitals, rxs, labs)
@@ -1035,18 +1072,30 @@ def seed(force: bool = False) -> None:
                 med, dosage, frequency, days, qty = rx[:5]
                 is_tto = bool(rx[5]) if len(rx) > 5 else False
                 item = med_to_item.get(med)
-                db.add(
-                    Prescription(
-                        encounter_id=encounter.id,
-                        medication_name=med,
-                        dosage=dosage,
-                        frequency=frequency,
-                        duration_days=days,
-                        quantity=qty,
-                        inventory_item_id=item.id if item else None,
-                        is_tto=is_tto,
-                    )
+                rx_fields = dict(
+                    encounter_id=encounter.id,
+                    medication_name=med,
+                    dosage=dosage,
+                    frequency=frequency,
+                    duration_days=days,
+                    quantity=qty,
+                    inventory_item_id=item.id if item else None,
+                    is_tto=is_tto,
                 )
+                # Layer the curated pharmacy screening state on top of the base
+                # prescription (see ``pharmacy_overrides`` above).
+                rx_fields.update(pharmacy_overrides.get((encounter_index, med), {}))
+                pharmacy_status = rx_fields.get("pharmacy_status", "pending_screen")
+                if pharmacy_status in ("verified", "dispensed"):
+                    rx_fields.setdefault("pharmacy_verified_at", visit_date + timedelta(hours=1))
+                    rx_fields.setdefault("pharmacy_verified_by_user_id", pharmacist.id)
+                if pharmacy_status == "dispensed":
+                    rx_fields.setdefault("status", "dispensed")
+                    rx_fields.setdefault("dispensed_at", visit_date + timedelta(hours=2))
+                    rx_fields.setdefault("dispensed_by_user_id", pharmacist.id)
+                    rx_fields.setdefault("dispense_quantity", qty)
+                    rx_fields.setdefault("batch_number", f"BATCH-{encounter.id:04d}-{med[:3].upper()}")
+                db.add(Prescription(**rx_fields))
 
             for test_name, lab_status, result_value, reference_range, abnormal in labs:
                 completed = lab_status == "completed"
@@ -1875,6 +1924,19 @@ def seed(force: bool = False) -> None:
         print(
             f"  Discharge:    1 signed & released summary, "
             f"{tto_count} TTO medication(s); Warfarin active for the DDI demo"
+        )
+        pharmacy_counts = {
+            state: db.query(Prescription)
+            .filter(Prescription.pharmacy_status == state)
+            .count()
+            for state in ("pending_screen", "queried", "verified", "dispensed")
+        }
+        print(
+            "  Pharmacy:     "
+            f"{pharmacy_counts['pending_screen']} awaiting screening, "
+            f"{pharmacy_counts['queried']} queried, "
+            f"{pharmacy_counts['verified']} verified, "
+            f"{pharmacy_counts['dispensed']} dispensed -> /pharmacy"
         )
         pending_handovers = sum(1 for spec in handover_specs if not spec[6])
         print(

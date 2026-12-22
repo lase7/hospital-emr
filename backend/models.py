@@ -15,7 +15,7 @@ from sqlalchemy import (
     UniqueConstraint,
     event,
 )
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import relationship, synonym
 
 from clinical_safety import evaluate_vitals
 from database import Base
@@ -255,18 +255,44 @@ class Prescription(Base):
     quantity = Column(Integer, nullable=False, default=1)
     # status in {"pending", "dispensed"}
     status = Column(String, nullable=False, default="pending")
-    dispensed_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    # Who dispensed the medication. The spec-named ``dispensed_by_user_id`` is
+    # the real column; ``dispensed_by`` is retained as an alias so existing
+    # callers/serialisers keep working unchanged.
+    dispensed_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    dispensed_by = synonym("dispensed_by_user_id")
     dispensed_at = Column(DateTime, nullable=True)
+    # A snapshot of exactly what left the dispensary (the quantity actually
+    # dispensed may differ from the prescribed quantity) plus the batch number
+    # recorded for traceability / recall.
+    dispense_quantity = Column(Integer, nullable=True)
+    batch_number = Column(String, nullable=True)
     # "To Take Out"/discharge medication: flagged by the prescriber so pharmacy
     # can prioritise its verification before the patient leaves.
     is_tto = Column(Boolean, nullable=False, default=False)
+    # Pharmacy screening workflow:
+    #   "pending_screen" -> ("verified" | "queried") -> "dispensed"
+    # A prescription is only dispensed once a pharmacist has clinically
+    # verified it (the safety gate enforced in the pharmacy router).
+    pharmacy_status = Column(
+        String, nullable=False, default="pending_screen", index=True
+    )
     pharmacy_verified_at = Column(DateTime, nullable=True)
+    pharmacy_verified_by_user_id = Column(
+        Integer, ForeignKey("users.id"), nullable=True
+    )
+    # The clinical reason a pharmacist flagged the prescription back to the
+    # prescriber (set when ``pharmacy_status == "queried"``).
+    pharmacy_query_note = Column(Text, nullable=True)
     # Recorded when the prescriber explicitly overrode a drug-drug interaction
     # (DDI) warning, so the clinical decision is retained with the prescription.
     ddi_override_reason = Column(String, nullable=True)
 
     encounter = relationship("Encounter", back_populates="prescriptions")
     inventory_item = relationship("InventoryItem")
+    pharmacy_verified_by = relationship(
+        "User", foreign_keys=[pharmacy_verified_by_user_id]
+    )
+    dispensed_by_user = relationship("User", foreign_keys=[dispensed_by_user_id])
     administrations = relationship(
         "MedicationAdministration",
         back_populates="prescription",

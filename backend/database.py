@@ -65,6 +65,21 @@ def _apply_light_migrations() -> None:
             "news2_score": "INTEGER",
             "news2_risk": "VARCHAR",
         },
+        # Pharmacist Clinical Screening Workspace. ``dispensed_by`` (the original
+        # column) is superseded by the spec-named ``dispensed_by_user_id`` — the
+        # ORM keeps ``dispensed_by`` as a synonym of the new column. Run
+        # ``python seed.py --force`` to repopulate dispensing history.
+        "prescriptions": {
+            "dispensed_by_user_id": "INTEGER",
+            "dispense_quantity": "INTEGER",
+            "batch_number": "VARCHAR",
+            "pharmacy_status": "VARCHAR NOT NULL DEFAULT 'pending_screen'",
+            "pharmacy_verified_at": "DATETIME",
+            "pharmacy_verified_by_user_id": "INTEGER",
+            "pharmacy_query_note": "TEXT",
+            "ddi_override_reason": "VARCHAR",
+            "is_tto": "BOOLEAN NOT NULL DEFAULT 0",
+        },
     }
     with engine.begin() as conn:
         for table, columns in additions.items():
