@@ -18,6 +18,7 @@ from routers import (
     lab,
     messaging,
     nursing,
+    onboarding,
     patients,
     payments,
     pharmacy,
@@ -51,6 +52,8 @@ app.add_middleware(
 
 app.include_router(auth.router)
 app.include_router(users.router)
+# Self-service staff/patient onboarding + the admin verification queue.
+app.include_router(onboarding.router)
 app.include_router(patients.router)
 app.include_router(encounters.router)
 app.include_router(vitals.router)

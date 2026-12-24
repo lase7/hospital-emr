@@ -22,6 +22,9 @@ LabStatus = Literal["pending", "completed"]
 PrescriptionStatus = Literal["pending", "dispensed"]
 # Pharmacy screening workflow state for a prescription.
 PharmacyStatus = Literal["pending_screen", "verified", "queried", "dispensed"]
+# Onboarding lifecycle for a user account. Staff who self-register start as
+# ``pending_approval`` until an admin verifies them; rejecting sets ``suspended``.
+AccountStatus = Literal["active", "pending_approval", "suspended"]
 
 
 # --------------------------------------------------------------------------- #
@@ -48,6 +51,8 @@ class UserUpdate(BaseModel):
 class UserOut(UserBase):
     id: int
     is_active: bool = True
+    account_status: AccountStatus = "active"
+    phone: Optional[str] = None
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -73,6 +78,12 @@ class PatientBase(BaseModel):
     phone: Optional[str] = None
     blood_group: Optional[str] = None
     allergies: Optional[str] = None
+    # Rich demographics / billing details captured at (self-)registration.
+    address: Optional[str] = None
+    emergency_contact_name: Optional[str] = None
+    emergency_contact_phone: Optional[str] = None
+    insurance_provider: Optional[str] = None
+    insurance_number: Optional[str] = None
 
 
 class PatientCreate(PatientBase):
@@ -88,11 +99,118 @@ class PatientUpdate(BaseModel):
     phone: Optional[str] = None
     blood_group: Optional[str] = None
     allergies: Optional[str] = None
+    address: Optional[str] = None
+    emergency_contact_name: Optional[str] = None
+    emergency_contact_phone: Optional[str] = None
+    insurance_provider: Optional[str] = None
+    insurance_number: Optional[str] = None
 
 
 class PatientOut(PatientBase):
     id: int
     model_config = ConfigDict(from_attributes=True)
+
+
+# --------------------------------------------------------------------------- #
+# Onboarding (self-service registration + admin verification)
+# --------------------------------------------------------------------------- #
+# Roles a member of the public may request through the staff sign-up form.
+# Privileged admin roles and ``patient`` are deliberately excluded: patients use
+# their own self-service form and admins are only created by existing admins.
+StaffSignupRole = Literal["doctor", "nurse", "pharmacist", "lab_tech", "storekeeper"]
+
+
+class StaffProfileOut(BaseModel):
+    """HR / credential profile attached to a non-patient staff account."""
+
+    id: int
+    user_id: int
+    employee_id: str
+    license_number: Optional[str] = None
+    department: str = "General"
+    specialty: Optional[str] = None
+    assigned_ward: Optional[str] = None
+    phone: Optional[str] = None
+    bio: Optional[str] = None
+    verified_by_user_id: Optional[int] = None
+    verified_by_name: Optional[str] = None
+    verified_at: Optional[datetime] = None
+    created_at: datetime
+    model_config = ConfigDict(from_attributes=True)
+
+
+class StaffSignup(BaseModel):
+    """A member of staff applying for an account (starts pending admin review)."""
+
+    full_name: str
+    email: str
+    password: str = Field(..., min_length=6)
+    role: StaffSignupRole
+    employee_id: str
+    department: str = "General"
+    license_number: Optional[str] = None
+    specialty: Optional[str] = None
+    assigned_ward: Optional[str] = None
+    phone: Optional[str] = None
+    bio: Optional[str] = None
+
+
+class PatientSignup(BaseModel):
+    """A patient self-registering for portal access (auto-approved)."""
+
+    full_name: str
+    email: str
+    password: str = Field(..., min_length=6)
+    first_name: str
+    last_name: str
+    dob: date
+    gender: Gender
+    phone: Optional[str] = None
+    blood_group: Optional[str] = None
+    allergies: Optional[str] = None
+    address: Optional[str] = None
+    emergency_contact_name: Optional[str] = None
+    emergency_contact_phone: Optional[str] = None
+    insurance_provider: Optional[str] = None
+    insurance_number: Optional[str] = None
+
+
+class OnboardingRequestOut(BaseModel):
+    """A staff application as shown on the admin verification queue."""
+
+    user_id: int
+    full_name: str
+    email: str
+    role: Role
+    account_status: AccountStatus
+    is_active: bool = True
+    phone: Optional[str] = None
+    created_at: Optional[datetime] = None
+    staff_profile: Optional[StaffProfileOut] = None
+
+
+class OnboardingRequestList(BaseModel):
+    requests: List[OnboardingRequestOut]
+    pending_count: int = 0
+
+
+class OnboardingDecision(BaseModel):
+    """Optional reviewer note attached to an approval / rejection."""
+
+    note: Optional[str] = None
+
+
+class OnboardingResult(BaseModel):
+    """The outcome of a registration or a verification decision."""
+
+    user_id: int
+    email: str
+    role: Role
+    account_status: AccountStatus
+    is_active: bool = True
+    staff_profile: Optional[StaffProfileOut] = None
+    patient_id: Optional[int] = None
+    mrn: Optional[str] = None
 
 
 # --------------------------------------------------------------------------- #

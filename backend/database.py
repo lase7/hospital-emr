@@ -50,6 +50,19 @@ def _apply_light_migrations() -> None:
     from sqlalchemy import text
 
     additions = {
+        # Onboarding: the account lifecycle + a staff phone number on the login,
+        # and the richer demographics captured at patient self-registration.
+        "users": {
+            "account_status": "VARCHAR NOT NULL DEFAULT 'active'",
+            "phone": "VARCHAR",
+        },
+        "patients": {
+            "address": "VARCHAR",
+            "emergency_contact_name": "VARCHAR",
+            "emergency_contact_phone": "VARCHAR",
+            "insurance_provider": "VARCHAR",
+            "insurance_number": "VARCHAR",
+        },
         "encounters": {
             "is_confidential": "BOOLEAN NOT NULL DEFAULT 0",
         },

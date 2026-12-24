@@ -38,8 +38,19 @@ class User(Base):
     #          "lab_tech", "storekeeper", "patient"}
     role = Column(String, nullable=False, default="doctor")
     is_active = Column(Boolean, nullable=False, default=True)
+    # Onboarding lifecycle for staff & patients:
+    # ``"active" | "pending_approval" | "suspended"``.
+    account_status = Column(String, nullable=False, default="active")
+    phone = Column(String, nullable=True)
 
     encounters = relationship("Encounter", back_populates="doctor")
+    staff_profile = relationship(
+        "StaffProfile",
+        back_populates="user",
+        uselist=False,
+        foreign_keys="StaffProfile.user_id",
+        cascade="all, delete-orphan",
+    )
 
     def __repr__(self) -> str:  # pragma: no cover - debug helper
         return f"<User id={self.id} email={self.email!r} role={self.role!r}>"
@@ -57,6 +68,12 @@ class Patient(Base):
     phone = Column(String, nullable=True)
     blood_group = Column(String, nullable=True)
     allergies = Column(String, nullable=True)
+    # Rich demographics / billing captured during self-registration.
+    address = Column(String, nullable=True)
+    emergency_contact_name = Column(String, nullable=True)
+    emergency_contact_phone = Column(String, nullable=True)
+    insurance_provider = Column(String, nullable=True)
+    insurance_number = Column(String, nullable=True)
     # Optional 1:1 link to the login (role=patient) that owns this record.
     # Nullable because most patients are registered by staff without an account.
     user_id = Column(
@@ -104,6 +121,49 @@ class Patient(Base):
 
     def __repr__(self) -> str:  # pragma: no cover - debug helper
         return f"<Patient id={self.id} mrn={self.mrn!r} name={self.first_name} {self.last_name}>"
+
+
+class StaffProfile(Base):
+    """Extended HR / credential profile for a non-patient staff user.
+
+    One-to-one with :class:`User`. Holds the onboarding details captured at
+    self-registration (employee id, licence, department, ward) plus the admin
+    verification stamp. Patient users never have one.
+    """
+
+    __tablename__ = "staff_profiles"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id"), unique=True, nullable=False, index=True
+    )
+    employee_id = Column(String, unique=True, index=True, nullable=False)
+    license_number = Column(String, nullable=True)
+    department = Column(String, nullable=False, default="General")
+    specialty = Column(String, nullable=True)
+    assigned_ward = Column(String, nullable=True)
+    phone = Column(String, nullable=True)
+    bio = Column(Text, nullable=True)
+    # Set when an admin approves a pending staff account.
+    verified_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
+    verified_at = Column(DateTime, nullable=True)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+
+    user = relationship(
+        "User", foreign_keys=[user_id], back_populates="staff_profile"
+    )
+    verified_by = relationship("User", foreign_keys=[verified_by_user_id])
+
+    @property
+    def verified_by_name(self) -> "str | None":
+        """Full name of the admin who verified this profile (if any)."""
+        return self.verified_by.full_name if self.verified_by is not None else None
+
+    def __repr__(self) -> str:  # pragma: no cover - debug helper
+        return (
+            f"<StaffProfile id={self.id} employee_id={self.employee_id!r} "
+            f"user_id={self.user_id}>"
+        )
 
 
 class Encounter(Base):

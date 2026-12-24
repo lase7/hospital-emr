@@ -47,6 +47,20 @@ def login(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    # Surface the onboarding lifecycle at the door so a pending applicant gets a
+    # clear message instead of a session that is immediately refused.
+    account_status = user.account_status or "active"
+    if account_status == "pending_approval":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your account is awaiting administrator approval.",
+        )
+    if account_status == "suspended":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account has been suspended. Contact an administrator.",
+        )
+
     token = create_access_token({"sub": str(user.id), "role": user.role})
     return schemas.Token(access_token=token, token_type="bearer")
 

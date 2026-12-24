@@ -44,6 +44,10 @@ ALL_ROLES = (
 PHARMACY_ROLES = ("super_admin", "admin", "pharmacist")
 LAB_TECH_ROLES = ("super_admin", "admin", "lab_tech")
 STORE_ROLES = ("super_admin", "admin", "storekeeper")
+# Roles a member of the public may request through the self-service staff
+# onboarding form. Privileged admin roles and ``patient`` are excluded so a
+# public sign-up can never escalate privileges.
+STAFF_SIGNUP_ROLES = ("doctor", "nurse", "pharmacist", "lab_tech", "storekeeper")
 # Scan4Safety storekeeper workspace: the stores desk plus the pharmacists and
 # admins who legitimately receive, issue and quarantine stock.
 STORE_CONSOLE_ROLES = ("super_admin", "admin", "storekeeper", "pharmacist")
@@ -129,6 +133,18 @@ def get_current_user(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="User account is disabled",
+        )
+    # Self-registered staff cannot use the console until an admin verifies them.
+    account_status = user.account_status or "active"
+    if account_status == "pending_approval":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Staff account is awaiting administrator approval",
+        )
+    if account_status == "suspended":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Account has been suspended. Contact an administrator.",
         )
     return user
 

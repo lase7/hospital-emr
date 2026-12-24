@@ -14,6 +14,7 @@ import {
   Receipt,
   ShieldCheck,
   UserCog,
+  UserPlus,
   UserRound,
   Users,
 } from 'lucide-react'
@@ -48,6 +49,7 @@ export const NAV_ITEMS = [
   { to: '/billing', label: 'Billing', icon: Receipt, group: 'operations', permission: 'viewBilling' },
   { to: '/audit', label: 'Audit Log', icon: ShieldCheck, group: 'operations', permission: 'viewAuditLog' },
   { to: '/users', label: 'User Management', icon: UserCog, group: 'operations', permission: 'manageUsers' },
+  { to: '/onboarding', label: 'Onboarding', icon: UserPlus, group: 'operations', permission: 'manageOnboarding' },
 ]
 
 export const NAV_GROUPS = [

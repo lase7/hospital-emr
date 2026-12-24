@@ -29,6 +29,37 @@ Stage 3 mood check-in history, three **live healing circles** with their
 memberships and starter conversations, and one Stage 5 **peer block** (the
 portal patient has blocked a peer) so the messaging inbox is fully populated.
 
+The onboarding pipeline is seeded too: every demo staff account (doctors, nurse,
+pharmacist, lab tech, storekeeper) carries a verified HR/credential profile, and
+two self-registered staff applications (`grace.okafor@hospital.local`,
+`tom.alvarez@hospital.local`) sit **awaiting approval** so the admin review queue
+at `/onboarding` has real content on the first run.
+
+## Self-service onboarding (staff & patient registration)
+
+Two public sign-up flows feed one admin review pipeline
+(`routers/onboarding.py`): staff apply for an account (pending approval) while
+patients self-register for portal access (auto-approved).
+
+| Method | Path | Roles | Purpose |
+| ------ | ---- | ----- | ------- |
+| `POST` | `/onboarding/staff` | public | Apply for a staff account — creates the `role` user + `StaffProfile` with `account_status="pending_approval"` |
+| `POST` | `/onboarding/patient` | public | Self-register a patient — creates a `role="patient"` login linked to a fresh `Patient` chart (MRN auto-allocated), auto-approved |
+| `GET`  | `/onboarding/me` | any authenticated | The caller's account status (+ their linked patient) |
+| `GET`  | `/onboarding/requests` | super_admin, admin | The staff review queue (`?status=pending_approval\|active\|suspended`, defaults to pending) |
+| `POST` | `/onboarding/requests/{user_id}/approve` | super_admin, admin | Activate the account and stamp the verifying admin (`verified_by` / `verified_at`) |
+| `POST` | `/onboarding/requests/{user_id}/reject` | super_admin, admin | Suspend the application (`account_status="suspended"`, `is_active=False`) |
+
+* **No privilege escalation.** The public staff form only accepts the
+  non-privileged clinical/ops roles (`doctor`, `nurse`, `pharmacist`, `lab_tech`,
+  `storekeeper`); `super_admin` / `admin` (and `patient`, which has its own form)
+  are rejected with `422`. Admin accounts are only ever created by admins.
+* **Pending staff cannot sign in.** Login returns `403`, and any issued token
+  resolves to `403`, until an admin approves — the account lifecycle is enforced
+  in `auth.get_current_user`, not merely in the UI.
+* **Audited.** Self-registration and both decisions are written to the audit
+  trail (`SELF_REGISTER_STAFF`, `APPROVE_STAFF_ACCOUNT`, `REJECT_STAFF_ACCOUNT`).
+
 ## Tests
 
 ```powershell

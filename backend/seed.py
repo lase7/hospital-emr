@@ -80,6 +80,11 @@ a documented drug-interaction override), ``queried`` (with a clinical reason),
 ``verified`` (a TTO discharge antibiotic ready to hand out) and ``dispensed``
 (with the dispensing pharmacist, quantity and batch number) -- so the tabbed
 ``/pharmacy`` console has realistic content the moment the app starts.
+
+For Onboarding every demo staff account is given a verified HR / credential
+profile, and two self-registered staff applications (a doctor and a nurse) are
+left ``pending_approval`` so the admin review queue at ``/onboarding/requests``
+is populated out of the box.
 """
 import argparse
 from datetime import date, timedelta
@@ -114,6 +119,7 @@ from models import (
     PrayerRequest,
     Prescription,
     Scripture,
+    StaffProfile,
     User,
     Vitals,
     utcnow,
@@ -721,6 +727,166 @@ def seed(force: bool = False) -> None:
         db.add(patient_user2)
         db.commit()
         db.refresh(patient_user2)
+
+        # ------------------------------------------------------------------ #
+        # Onboarding: staff credential profiles + pending applications
+        #
+        # Every demo staff account gets a verified HR / credential profile, and
+        # two self-registered staff applications are left awaiting approval so
+        # the admin onboarding review queue is populated out of the box.
+        # ------------------------------------------------------------------ #
+        staff_profile_specs = [
+            (
+                doctor,
+                "EMP-1001",
+                "MED-1001",
+                "Internal Medicine",
+                "Consultant Physician",
+                "Ward A",
+                "+1-202-555-0201",
+                "Leads the general medical team and the morning ward round.",
+            ),
+            (
+                doctor2,
+                "EMP-1002",
+                "MED-1002",
+                "Cardiology",
+                "Consultant Cardiologist",
+                "Ward C",
+                "+1-202-555-0202",
+                "Cardiology lead; runs the chest-pain pathway.",
+            ),
+            (
+                users["nurse"],
+                "EMP-1003",
+                None,
+                "Nursing",
+                "Charge Nurse",
+                "Ward A",
+                "+1-202-555-0203",
+                "Ward A charge nurse.",
+            ),
+            (
+                pharmacist,
+                "EMP-1004",
+                "PHM-1004",
+                "Pharmacy",
+                "Clinical Pharmacist",
+                None,
+                "+1-202-555-0204",
+                "Screens prescriptions and runs the DDI safety checks.",
+            ),
+            (
+                lab_tech,
+                "EMP-1005",
+                "LAB-1005",
+                "Laboratory",
+                "Biomedical Scientist",
+                None,
+                "+1-202-555-0205",
+                "Haematology and biochemistry bench.",
+            ),
+            (
+                users["storekeeper"],
+                "EMP-1006",
+                None,
+                "Stores",
+                "Storekeeper",
+                None,
+                "+1-202-555-0206",
+                "Scan4Safety stock controller.",
+            ),
+        ]
+        for (
+            user,
+            employee_id,
+            license_number,
+            department,
+            specialty,
+            ward,
+            phone,
+            bio,
+        ) in staff_profile_specs:
+            db.add(
+                StaffProfile(
+                    user_id=user.id,
+                    employee_id=employee_id,
+                    license_number=license_number,
+                    department=department,
+                    specialty=specialty,
+                    assigned_ward=ward,
+                    phone=phone,
+                    bio=bio,
+                    verified_by_user_id=users["super_admin"].id,
+                    verified_at=utcnow(),
+                )
+            )
+        db.commit()
+
+        pending_specs = [
+            (
+                "Dr. Grace Okafor",
+                "grace.okafor@hospital.local",
+                "doctor",
+                "EMP-2001",
+                "MED-2001",
+                "Emergency Medicine",
+                "Registrar",
+                "Ward E",
+                "+1-202-555-0211",
+                "Registrar rotating through the emergency department.",
+            ),
+            (
+                "Tom Alvarez",
+                "tom.alvarez@hospital.local",
+                "nurse",
+                "EMP-2002",
+                None,
+                "Nursing",
+                "Staff Nurse",
+                "Ward B",
+                "+1-202-555-0212",
+                "Newly qualified staff nurse.",
+            ),
+        ]
+        pending_users = []
+        for (
+            full_name,
+            email,
+            role,
+            employee_id,
+            license_number,
+            department,
+            specialty,
+            ward,
+            phone,
+            bio,
+        ) in pending_specs:
+            applicant = User(
+                full_name=full_name,
+                email=email,
+                hashed_password=hash_password(DEFAULT_PASSWORD),
+                role=role,
+                phone=phone,
+                account_status="pending_approval",
+                is_active=True,
+            )
+            db.add(applicant)
+            db.flush()
+            db.add(
+                StaffProfile(
+                    user_id=applicant.id,
+                    employee_id=employee_id,
+                    license_number=license_number,
+                    department=department,
+                    specialty=specialty,
+                    assigned_ward=ward,
+                    phone=phone,
+                    bio=bio,
+                )
+            )
+            pending_users.append(applicant)
+        db.commit()
 
         # ------------------------------------------------------------------ #
         # Inventory
@@ -1866,7 +2032,10 @@ def seed(force: bool = False) -> None:
         db.commit()
 
         print("Seed complete.")
-        print(f"  Users:        {len(DEMO_USERS) + 2} (all password {DEFAULT_PASSWORD!r})")
+        print(
+            f"  Users:        {len(DEMO_USERS) + 2 + len(pending_users)} "
+            f"(all password {DEFAULT_PASSWORD!r})"
+        )
         for full_name, email, role in DEMO_USERS:
             print(f"    {role:<12} {email:<30} {full_name}")
         print(
@@ -1946,6 +2115,10 @@ def seed(force: bool = False) -> None:
         print(
             f"  SBAR:         {handover_count} handover(s) "
             f"({pending_handovers} awaiting sign-off) -> /nursing/ward-board"
+        )
+        print(
+            f"  Onboarding:   {len(staff_profile_specs)} verified staff profile(s), "
+            f"{len(pending_users)} pending application(s) -> /onboarding/requests"
         )
     finally:
         db.close()

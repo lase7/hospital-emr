@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { useLocation, useNavigate } from 'react-router-dom'
+import { useLocation, useNavigate, Link } from 'react-router-dom'
 import { Activity, HeartPulse, Lock, Mail, ShieldCheck } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { getErrorMessage } from '../api/client'
@@ -161,6 +161,16 @@ export default function Login() {
               {submitting ? 'Signing in…' : 'Sign in'}
             </button>
           </form>
+
+          <p className="mt-4 text-center text-sm text-slate-500">
+            New to MGJ Hospital?{' '}
+            <Link
+              to="/register"
+              className="font-semibold text-brand-600 transition hover:text-brand-700"
+            >
+              Create an account
+            </Link>
+          </p>
 
           <div className="mt-6 rounded-lg border border-dashed border-slate-300 bg-white px-4 py-3">
             <p className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">

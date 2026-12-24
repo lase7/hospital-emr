@@ -50,6 +50,8 @@ export const PERMISSIONS = {
   viewInventory: ['super_admin', 'admin', 'storekeeper', 'pharmacist', 'doctor', 'nurse'],
   manageInventory: ['super_admin', 'admin', 'storekeeper'],
   manageUsers: ['super_admin', 'admin'],
+  // Onboarding review queue: verify / reject self-registered staff applications.
+  manageOnboarding: ['super_admin', 'admin'],
   // Security & Compliance: the hospital-wide audit trail is super-admin only.
   viewAuditLog: ['super_admin', 'admin'],
   // Staff billing desk: raise/read invoices, settle cash payments.

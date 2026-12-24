@@ -4,6 +4,7 @@ import ProtectedRoute from './components/ProtectedRoute'
 import RoleGuard from './components/RoleGuard'
 import Layout from './components/Layout'
 import Login from './pages/Login'
+import Register from './pages/Register'
 import Dashboard from './pages/Dashboard'
 import ClinicalWorklist from './pages/ClinicalWorklist'
 import NursingWardBoard from './pages/NursingWardBoard'
@@ -13,6 +14,7 @@ import LabQueue from './pages/LabQueue'
 import Pharmacy from './pages/Pharmacy'
 import InventoryStore from './pages/InventoryStore'
 import AdminUsers from './pages/AdminUsers'
+import AdminOnboarding from './pages/AdminOnboarding'
 import PortalOverview from './pages/PortalOverview'
 import PortalAppointments from './pages/PortalAppointments'
 import PortalRecords from './pages/PortalRecords'
@@ -48,6 +50,7 @@ export default function App() {
       <AuthProvider>
         <Routes>
           <Route path="/login" element={<Login />} />
+          <Route path="/register" element={<Register />} />
 
           {/* Everything below requires a valid JWT. */}
           <Route element={<ProtectedRoute />}>
@@ -222,6 +225,14 @@ export default function App() {
                 element={
                   <RoleGuard permission="manageUsers">
                     <AdminUsers />
+                  </RoleGuard>
+                }
+              />
+              <Route
+                path="/onboarding"
+                element={
+                  <RoleGuard permission="manageOnboarding">
+                    <AdminOnboarding />
                   </RoleGuard>
                 }
               />

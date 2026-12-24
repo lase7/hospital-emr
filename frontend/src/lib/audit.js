@@ -17,6 +17,9 @@ export const AUDIT_ACTIONS = {
   OVERRIDE_DDI_WARNING: { label: 'Overrode drug-interaction warning', tone: 'red' },
   SIGN_DISCHARGE_SUMMARY: { label: 'Signed discharge summary', tone: 'green' },
   LOG_EMAR_ADMINISTRATION: { label: 'Recorded a medication dose (eMAR)', tone: 'blue' },
+  SELF_REGISTER_STAFF: { label: 'Self-registered as staff', tone: 'amber' },
+  APPROVE_STAFF_ACCOUNT: { label: 'Approved staff account', tone: 'green' },
+  REJECT_STAFF_ACCOUNT: { label: 'Rejected staff application', tone: 'red' },
 }
 
 /** All action codes, for populating filter dropdowns. */
