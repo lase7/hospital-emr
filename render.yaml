@@ -1,0 +1,52 @@
+# Render Blueprint for Medicore.
+#
+# Provisions the FastAPI backend as a web service plus a managed PostgreSQL
+# database. Deploy with: Dashboard -> New -> Blueprint -> point at this repo.
+#
+# Secrets marked `sync: false` are prompted for (and stored) in the Render
+# dashboard rather than committed here.
+services:
+  - type: web
+    name: medicore-backend
+    runtime: python
+    plan: free
+    region: oregon
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.4"
+      # Connection string injected from the managed database below. Render
+      # hands out a `postgres://` URL; the app normalises it to `postgresql://`.
+      - key: DATABASE_URL
+        fromDatabase:
+          name: medicore-db
+          property: connectionString
+      # Signing key for JWT access tokens - generated once by Render.
+      - key: SECRET_KEY
+        generateValue: true
+      # Comma-separated list of allowed browser origins. Set this to the
+      # deployed Vercel URL(s), e.g. https://medicore.vercel.app
+      - key: CORS_ORIGINS
+        sync: false
+      # Shared code required to complete staff self-registration.
+      - key: STAFF_ACCESS_CODE
+        sync: false
+      # Flutterwave (leave blank to run in local mock mode).
+      - key: FLW_SECRET_KEY
+        sync: false
+      - key: FLW_PUBLIC_KEY
+        sync: false
+      - key: FLW_WEBHOOK_HASH
+        sync: false
+      - key: FLW_REDIRECT_URL
+        sync: false
+
+databases:
+  - name: medicore-db
+    plan: free
+    databaseName: medicore
+    user: medicore

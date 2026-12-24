@@ -1,8 +1,13 @@
 """FastAPI application entrypoint for the Hospital EMR (Phase 4)."""
-from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
+import os
 
-from database import init_db
+from fastapi import Depends, FastAPI, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from database import get_db, init_db
 from routers import (
     appointments,
     audit,
@@ -42,13 +47,46 @@ app = FastAPI(
     ),
 )
 
+
+def _cors_origins() -> list[str]:
+    """Allowed browser origins, read from a comma-separated ``CORS_ORIGINS``.
+
+    Defaults to the Vite dev server so local development keeps working; in
+    production set it to the deployed frontend origin(s), e.g.
+    ``https://medicore.vercel.app``.
+    """
+    raw = os.getenv(
+        "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
+    )
+    origins = [origin.strip() for origin in raw.split(",") if origin.strip()]
+    return origins or ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173"],
+    allow_origins=_cors_origins(),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.get("/health", tags=["health"])
+def health_check(db: Session = Depends(get_db)):
+    """Unauthenticated liveness/readiness probe (used by Render).
+
+    Runs a trivial ``SELECT 1`` so the platform can tell a live process from one
+    that cannot reach its database, returning ``503`` when the DB is down.
+    """
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception:
+        return JSONResponse(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"status": "error", "database": "disconnected"},
+        )
+    return {"status": "ok", "database": "connected"}
+
 
 app.include_router(auth.router)
 app.include_router(users.router)

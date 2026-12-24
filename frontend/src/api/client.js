@@ -1,11 +1,12 @@
 import axios from 'axios'
 
 /**
- * Base URL of the FastAPI backend. Override with VITE_API_BASE_URL in .env
- * (see .env.example) when pointing at a non-default host.
+ * Base URL of the FastAPI backend. Override with VITE_API_URL in .env
+ * (see .env.example) when pointing at a non-default host — e.g. the deployed
+ * Render URL in production. Defaults to the local FastAPI dev server.
  */
 export const API_BASE_URL =
-  import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
+  import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000'
 
 const TOKEN_KEY = 'emr.access_token'
 
@@ -19,6 +20,16 @@ export function setToken(token) {
 
 export function clearToken() {
   localStorage.removeItem(TOKEN_KEY)
+}
+
+/**
+ * Derive the WebSocket origin from the REST base URL.
+ *
+ * `https://` -> `wss://` and `http://` -> `ws://`, so the same `VITE_API_URL`
+ * drives both transports (secure sockets in production, plain in local dev).
+ */
+export function websocketBaseUrl() {
+  return API_BASE_URL.replace(/\/+$/, '').replace(/^http/i, 'ws')
 }
 
 export const api = axios.create({

@@ -6,7 +6,7 @@ import {
   Sparkles,
   Sun,
 } from 'lucide-react'
-import { API_BASE_URL, getToken } from '../api/client'
+import { getToken, websocketBaseUrl } from '../api/client'
 
 /**
  * Presentation helpers for the Live Healing Circles (Stage 4).
@@ -31,9 +31,8 @@ export const FALLBACK_CIRCLE_ICON = HeartPulse
  * because browsers cannot set an `Authorization` header on a WebSocket.
  */
 export function circleSocketUrl(circleId) {
-  const base = API_BASE_URL.replace(/\/+$/, '').replace(/^http/i, 'ws')
   const token = getToken() ?? ''
-  return `${base}/portal/circles/${circleId}/ws?token=${encodeURIComponent(token)}`
+  return `${websocketBaseUrl()}/portal/circles/${circleId}/ws?token=${encodeURIComponent(token)}`
 }
 
 /** Short, human-ish timestamp for a chat row (e.g. "3m", "5h", "Jun 5"). */

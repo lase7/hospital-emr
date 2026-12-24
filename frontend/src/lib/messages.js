@@ -1,4 +1,4 @@
-import { API_BASE_URL, getToken } from '../api/client'
+import { getToken, websocketBaseUrl } from '../api/client'
 
 /**
  * Helpers for the safe, real-time private messaging inbox (Stage 5).
@@ -13,7 +13,6 @@ import { API_BASE_URL, getToken } from '../api/client'
  * `Authorization` header on a WebSocket handshake.
  */
 export function messagesSocketUrl() {
-  const base = API_BASE_URL.replace(/\/+$/, '').replace(/^http/i, 'ws')
   const token = getToken() ?? ''
-  return `${base}/ws/messages?token=${encodeURIComponent(token)}`
+  return `${websocketBaseUrl()}/ws/messages?token=${encodeURIComponent(token)}`
 }

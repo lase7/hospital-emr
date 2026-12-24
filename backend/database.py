@@ -4,14 +4,42 @@ import os
 from sqlalchemy import create_engine
 from sqlalchemy.orm import declarative_base, sessionmaker
 
+
+def _resolve_database_url() -> str:
+    """Resolve the SQLAlchemy database URL from the environment.
+
+    Production (Render) injects ``DATABASE_URL`` pointing at PostgreSQL; local
+    development falls back to a SQLite file. ``EMR_DATABASE_URL`` is still
+    honoured as a legacy alias so existing developer setups keep working.
+    """
+    url = (
+        os.getenv("DATABASE_URL")
+        or os.getenv("EMR_DATABASE_URL")
+        or "sqlite:///./hospital.db"
+    )
+    # Render (and Heroku) hand out ``postgres://`` URLs, but SQLAlchemy 2.x only
+    # understands the ``postgresql://`` scheme — normalise it.
+    if url.startswith("postgres://"):
+        url = "postgresql://" + url[len("postgres://"):]
+    return url
+
+
 # Allow overriding the database location (handy for tests / CI).
-DATABASE_URL = os.getenv("EMR_DATABASE_URL", "sqlite:///./emr.db")
+DATABASE_URL = _resolve_database_url()
+
+_IS_SQLITE = DATABASE_URL.startswith("sqlite")
+_IS_POSTGRES = DATABASE_URL.startswith("postgresql")
 
 # check_same_thread is required for SQLite because FastAPI serves requests
-# from a threadpool and SQLAlchemy reuses connections across threads.
-_connect_args = {"check_same_thread": False} if DATABASE_URL.startswith("sqlite") else {}
-
-engine = create_engine(DATABASE_URL, connect_args=_connect_args)
+# from a threadpool and SQLAlchemy reuses connections across threads. For
+# PostgreSQL we instead pre-ping and recycle connections so a dropped/stale
+# server-side connection (common on managed hosts) is transparently replaced.
+if _IS_SQLITE:
+    engine = create_engine(DATABASE_URL, connect_args={"check_same_thread": False})
+elif _IS_POSTGRES:
+    engine = create_engine(DATABASE_URL, pool_pre_ping=True, pool_recycle=300)
+else:
+    engine = create_engine(DATABASE_URL)
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 
@@ -44,7 +72,7 @@ def _apply_light_migrations() -> None:
     ``lab_orders.released_to_patient_at``) so an existing ``emr.db`` keeps
     working without a full reseed.
     """
-    if not DATABASE_URL.startswith("sqlite"):
+    if not _IS_SQLITE:
         return
 
     from sqlalchemy import text
