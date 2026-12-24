@@ -1471,6 +1471,19 @@ class PeerContactOut(BaseModel):
     avatar_color: AvatarColor = "brand"
 
 
+class PatientContactOut(BaseModel):
+    """A patient a staff member may start a care-team chat with.
+
+    Powers the staff desk's "New chat" contact directory. Only patients with a
+    linked portal login (i.e. someone who can actually receive messages) are
+    returned.
+    """
+
+    patient_id: int
+    display_name: str
+    mrn: str
+
+
 class ConversationCreate(BaseModel):
     """Start (or reuse) a conversation.
 

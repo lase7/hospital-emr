@@ -60,8 +60,18 @@ BILLING_SETTLE_ROLES = SUPER_ADMIN_ROLES
 CHAPLAINCY_ROLES = ("super_admin", "admin", "doctor", "nurse")
 # Hospital staff who take part in patient care-team messaging (Stage 2). These
 # roles may use the staff messaging desk and be the staff counterpart of a
-# patient's ``care_team`` conversation.
-MESSAGING_STAFF_ROLES = ("super_admin", "admin", "doctor", "nurse")
+# patient's ``care_team`` conversation. Every staff role is messaging-capable so
+# the same WhatsApp-style inbox is available to the whole care team; the
+# ``patient`` role uses the separate portal inbox instead.
+MESSAGING_STAFF_ROLES = (
+    "super_admin",
+    "admin",
+    "doctor",
+    "nurse",
+    "pharmacist",
+    "lab_tech",
+    "storekeeper",
+)
 
 
 # --------------------------------------------------------------------------- #

@@ -71,8 +71,17 @@ export const PERMISSIONS = {
   // Staff-facing appointment board (care team only, no storekeeper).
   viewAppointments: ['super_admin', 'admin', 'doctor', 'nurse', 'pharmacist', 'lab_tech'],
   // Care Team messaging desk (Stage 2). Peer-buddy threads are patients-only and
-  // never appear here; this permission gates the staff care-team inbox.
-  viewMessages: ['super_admin', 'admin', 'doctor', 'nurse'],
+  // never appear here. Every staff role gets the same WhatsApp-style inbox; the
+  // `patient` role reaches it through the portal (`viewPatientPortal`).
+  viewMessages: [
+    'super_admin',
+    'admin',
+    'doctor',
+    'nurse',
+    'pharmacist',
+    'lab_tech',
+    'storekeeper',
+  ],
   // Shared mood / spirit check-ins surfaced on the staff triage rail.
   viewMoodAlerts: ['super_admin', 'admin', 'doctor', 'nurse'],
   // Doctor clinical worklist: patients ranked by NEWS2 early-warning acuity.

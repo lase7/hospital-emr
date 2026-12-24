@@ -262,11 +262,10 @@ def test_ws_requires_a_valid_token(client, peer_setup):
         assert excinfo.value.code == 4401
 
 
-def test_ws_rejects_non_messaging_role(client, storekeeper_headers):
-    with pytest.raises(WebSocketDisconnect) as excinfo:
-        with client.websocket_connect(_ws_url(storekeeper_headers)):
-            pass
-    assert excinfo.value.code == 4403
+def test_ws_allows_every_staff_role(client, storekeeper_headers):
+    """Every staff role may hold the live inbox socket open."""
+    with client.websocket_connect(_ws_url(storekeeper_headers)) as ws:
+        assert ws.receive_json()["type"] == "ready"
 
 
 def test_ws_rejects_unlinked_patient(client, patient_headers):

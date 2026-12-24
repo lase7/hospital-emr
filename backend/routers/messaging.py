@@ -16,9 +16,9 @@ The routers hosted here are:
   hospital staff or a ``peer_buddy`` chat with an opted-in community handle,
   reads a thread (which stamps ``last_read_at``), sends messages and toggles
   the per-conversation mute flag.
-* ``staff_router`` (``/messages/**``) — the staff desk (doctors, nurses,
-  admins). Staff list the ``care_team`` conversations they are part of and
-  reply to patients.
+* ``staff_router`` (``/messages/**``) — the staff desk (every hospital staff
+  role). Staff list the ``care_team`` conversations they are part of, start a
+  new chat from the patient contact directory and reply to patients.
 
 Privacy & security contract (enforced here, not just in the UI):
 
@@ -1044,6 +1044,33 @@ def get_staff_unread_count(
     return schemas.UnreadCountOut(
         unread_count=_total_unread_count(db, current_user.id)
     )
+
+
+@staff_router.get("/contacts", response_model=List[schemas.PatientContactOut])
+def list_patient_contacts(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(_staff_guard),
+):
+    """Patients a staff member may start a care-team chat with.
+
+    Powers the staff desk's "New chat" contact directory so a clinician can
+    reach out proactively. Only patients with a linked portal login are
+    returned — a chart without a login can never receive a message.
+    """
+    patients = (
+        db.query(Patient)
+        .filter(Patient.user_id.isnot(None), Patient.user_id != current_user.id)
+        .order_by(Patient.first_name, Patient.last_name)
+        .all()
+    )
+    return [
+        schemas.PatientContactOut(
+            patient_id=patient.id,
+            display_name=f"{patient.first_name} {patient.last_name}",
+            mrn=patient.mrn,
+        )
+        for patient in patients
+    ]
 
 
 @staff_router.post(

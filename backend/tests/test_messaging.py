@@ -82,10 +82,11 @@ def test_staff_desk_forbidden_for_patient(client, portal_setup):
     )
 
 
-def test_staff_desk_forbidden_for_non_staff_role(client, storekeeper_headers):
+def test_staff_desk_open_to_every_staff_role(client, storekeeper_headers):
+    """Every staff role may use the care-team messaging desk."""
     assert (
         client.get("/messages/conversations", headers=storekeeper_headers).status_code
-        == 403
+        == 200
     )
 
 
@@ -272,12 +273,12 @@ def test_unread_count_role_gates(client, portal_setup, auth_headers, storekeeper
         ).status_code
         == 403
     )
-    # A non-messaging role is refused at the staff desk too.
+    # Every staff role (including the non-clinical storekeeper) has a desk.
     assert (
         client.get(
             "/messages/unread-count", headers=storekeeper_headers
         ).status_code
-        == 403
+        == 200
     )
 
 
@@ -601,6 +602,27 @@ def test_staff_contact_list_excludes_patients(client, portal_setup):
     assert rows, "at least one staff member should be available"
     assert all(row["role"] in {"doctor", "nurse", "admin", "super_admin"} for row in rows)
     assert all(row["role"] != "patient" for row in rows)
+
+
+def test_staff_contact_directory_requires_auth(client):
+    assert client.get("/messages/contacts").status_code == 401
+
+
+def test_staff_contact_directory_forbidden_for_patient(client, portal_setup):
+    assert (
+        client.get("/messages/contacts", headers=portal_setup["headers_a"]).status_code
+        == 403
+    )
+
+
+def test_staff_contact_directory_lists_messageable_patients(client, portal_setup):
+    doctor = portal_setup["doctor"]
+    staff_headers = login_headers(client, doctor.email)
+    rows = client.get("/messages/contacts", headers=staff_headers).json()
+    assert {row["display_name"] for row in rows} == {"Alice Adams", "Bob Brown"}
+    alice = next(row for row in rows if row["display_name"] == "Alice Adams")
+    assert alice["patient_id"] == portal_setup["patient_a"].id
+    assert alice["mrn"] == "MRN-PORTAL-A"
 
 
 def test_peer_contact_list_is_pseudonymous(client, portal_setup):
