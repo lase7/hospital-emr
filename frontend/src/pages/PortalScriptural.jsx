@@ -150,9 +150,9 @@ export default function PortalScriptural() {
               </span>
               <Badge tone="amber">{categoryLabel(verse.category)}</Badge>
             </div>
-            <div className="mt-4 flex gap-3">
+            <div className="mt-4 flex min-w-0 gap-3">
               <Quote className="h-7 w-7 shrink-0 rotate-180 text-amber-300" />
-              <div>
+              <div className="min-w-0 break-words">
                 <p className="font-serif text-base italic leading-relaxed text-slate-700 sm:text-lg">
                   {verse.text}
                 </p>

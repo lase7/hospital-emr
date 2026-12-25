@@ -129,7 +129,7 @@ export default function MoodCheckInWidget() {
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="grid grid-cols-3 gap-2 sm:grid-cols-5">
+            <div className="grid grid-cols-2 gap-2">
               {MOODS.map((mood) => {
                 const Icon = mood.icon
                 const styles = MOOD_STYLES[mood.key]

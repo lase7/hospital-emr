@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="MGJ Hospital">
+  <defs>
+    <linearGradient id="brandBg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2f8880" />
+      <stop offset="1" stop-color="#1a4642" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#brandBg)" />
+  <g fill="#ffffff">
+    <rect x="212" y="104" width="88" height="272" rx="30" />
+    <rect x="120" y="196" width="272" height="88" rx="30" />
+  </g>
+  <polyline
+    points="158,416 208,416 230,394 256,440 284,400 306,416 354,416"
+    fill="none"
+    stroke="#ffffff"
+    stroke-width="16"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>

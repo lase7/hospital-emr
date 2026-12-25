@@ -168,11 +168,11 @@ export default function PortalOverview() {
       <Card className="overflow-hidden">
         <div className="border-b border-slate-100 bg-gradient-to-r from-brand-50/60 via-white to-white px-6 py-5">
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-4">
-              <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-brand-600 text-lg font-semibold text-white shadow-sm">
+            <div className="flex min-w-0 items-center gap-4">
+              <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-brand-600 text-lg font-semibold text-white shadow-sm">
                 {initials(profile) || 'P'}
               </span>
-              <div>
+              <div className="min-w-0 break-words">
                 <h1 className="text-lg font-semibold tracking-tight text-slate-900">
                   Welcome back, {profile?.first_name ?? user?.full_name ?? 'there'}
                 </h1>
@@ -239,7 +239,7 @@ export default function PortalOverview() {
           </div>
 
           {/* Verse of the day */}
-          <div className="flex flex-col rounded-xl border border-brand-100 bg-brand-50/40 p-4">
+          <div className="flex min-w-0 flex-col break-words rounded-xl border border-brand-100 bg-brand-50/40 p-4">
             <p className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-brand-600">
               <BookHeart className="h-3.5 w-3.5" />
               Verse of the day

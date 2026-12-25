@@ -59,13 +59,13 @@ export function Card({ children, className = '' }) {
 export function CardHeader({ title, subtitle, action, icon: Icon }) {
   return (
     <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
-      <div className="flex items-start gap-3">
+      <div className="flex min-w-0 items-start gap-3">
         {Icon ? (
-          <span className="mt-0.5 flex h-8 w-8 items-center justify-center rounded-lg bg-brand-50 text-brand-600">
+          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-brand-50 text-brand-600">
             <Icon className="h-4 w-4" />
           </span>
         ) : null}
-        <div>
+        <div className="min-w-0 break-words">
           <h3 className="text-sm font-semibold text-slate-800">{title}</h3>
           {subtitle ? <p className="mt-0.5 text-xs text-slate-500">{subtitle}</p> : null}
         </div>
