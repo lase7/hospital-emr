@@ -3,6 +3,7 @@ import { AuthProvider, useAuth } from './context/AuthContext'
 import ProtectedRoute from './components/ProtectedRoute'
 import RoleGuard from './components/RoleGuard'
 import Layout from './components/Layout'
+import PatientPortalLayout from './components/PatientPortalLayout'
 import Login from './pages/Login'
 import Register from './pages/Register'
 import Dashboard from './pages/Dashboard'
@@ -54,38 +55,13 @@ export default function App() {
 
           {/* Everything below requires a valid JWT. */}
           <Route element={<ProtectedRoute />}>
-            <Route element={<Layout />}>
-              <Route index element={<HomeRedirect />} />
-              <Route
-                path="/dashboard"
-                element={
-                  <StaffOnly>
-                    <Dashboard />
-                  </StaffOnly>
-                }
-              />
-              {/* Doctor clinical worklist: patients ranked by NEWS2 acuity. */}
-              <Route
-                path="/worklist"
-                element={
-                  <RoleGuard permission="viewWorklist">
-                    <ClinicalWorklist />
-                  </RoleGuard>
-                }
-              />
-              {/* Nursing ward board: acuity-sorted admitted patients + SBAR. */}
-              <Route
-                path="/nursing"
-                element={
-                  <RoleGuard permission="viewNursing">
-                    <NursingWardBoard />
-                  </RoleGuard>
-                }
-              />
-              <Route path="/patients" element={<PatientDirectory />} />
-              <Route path="/patients/:patientId" element={<PatientChart />} />
-
-              {/* Patient portal (role: patient). */}
+            {/*
+              Patient portal (role: patient).
+              < 768px  -> the WhatsApp-style, swipeable MobilePatientShell.
+              >= 768px -> the existing desktop console (<Layout />), unchanged.
+              PatientPortalLayout picks the right one; only patients may enter.
+            */}
+            <Route element={<PatientPortalLayout />}>
               <Route
                 path="/portal"
                 element={
@@ -166,6 +142,39 @@ export default function App() {
                   </RoleGuard>
                 }
               />
+            </Route>
+
+            {/* Staff console. */}
+            <Route element={<Layout />}>
+              <Route index element={<HomeRedirect />} />
+              <Route
+                path="/dashboard"
+                element={
+                  <StaffOnly>
+                    <Dashboard />
+                  </StaffOnly>
+                }
+              />
+              {/* Doctor clinical worklist: patients ranked by NEWS2 acuity. */}
+              <Route
+                path="/worklist"
+                element={
+                  <RoleGuard permission="viewWorklist">
+                    <ClinicalWorklist />
+                  </RoleGuard>
+                }
+              />
+              {/* Nursing ward board: acuity-sorted admitted patients + SBAR. */}
+              <Route
+                path="/nursing"
+                element={
+                  <RoleGuard permission="viewNursing">
+                    <NursingWardBoard />
+                  </RoleGuard>
+                }
+              />
+              <Route path="/patients" element={<PatientDirectory />} />
+              <Route path="/patients/:patientId" element={<PatientChart />} />
 
               {/* Staff appointments board. */}
               <Route

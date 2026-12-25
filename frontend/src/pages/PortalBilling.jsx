@@ -19,6 +19,12 @@ import {
   Spinner,
 } from '../components/ui'
 import { formatCurrency, formatDate } from '../lib/format'
+import { announceBillsChanged } from '../lib/portalEvents'
+
+/** Count unpaid invoices so the mobile shell's tab-bar badge stays accurate. */
+function unpaidCount(invoices) {
+  return invoices.filter((invoice) => invoice.status === 'unpaid').length
+}
 
 const TABS = [
   { key: 'unpaid', label: 'Unpaid' },
@@ -69,6 +75,7 @@ export default function PortalBilling() {
   async function loadInvoices() {
     const { data } = await api.get('/portal/invoices')
     setInvoices(data)
+    announceBillsChanged(unpaidCount(data))
   }
 
   useEffect(() => {
@@ -78,6 +85,7 @@ export default function PortalBilling() {
         const { data } = await api.get('/portal/invoices')
         if (!active) return
         setInvoices(data)
+        announceBillsChanged(unpaidCount(data))
         setError('')
       } catch (err) {
         if (active) setError(getErrorMessage(err))
@@ -112,7 +120,10 @@ export default function PortalBilling() {
           setNotice('Your payment is still processing. Refresh to see the latest status.')
         }
         const { data: fresh } = await api.get('/portal/invoices')
-        if (active) setInvoices(fresh)
+        if (active) {
+          setInvoices(fresh)
+          announceBillsChanged(unpaidCount(fresh))
+        }
       } catch (err) {
         if (active) setError(getErrorMessage(err))
       } finally {

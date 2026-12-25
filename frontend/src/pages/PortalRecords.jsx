@@ -212,7 +212,46 @@ function VitalsTab({ vitals }) {
         <VitalTrendChart vitals={vitals} />
       </div>
 
-      <div className="overflow-x-auto">
+      {/* Mobile: one stacked card per reading (no wide table / horizontal scroll). */}
+      <ul className="space-y-3 sm:hidden">
+        {vitals.map((v) => (
+          <li key={v.id} className="rounded-lg border border-slate-200 p-4">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-semibold text-slate-800">
+                {formatDateTime(v.recorded_at)}
+              </span>
+              <VitalReadingBadge reading={v} />
+            </div>
+            <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2">
+              <div>
+                <dt className="text-[11px] uppercase tracking-wide text-slate-400">
+                  Blood pressure
+                </dt>
+                <dd className="text-sm text-slate-700">
+                  {v.bp_systolic ?? '—'}/{v.bp_diastolic ?? '—'} mmHg
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[11px] uppercase tracking-wide text-slate-400">
+                  Heart rate
+                </dt>
+                <dd className="text-sm text-slate-700">{v.heart_rate ?? '—'} bpm</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] uppercase tracking-wide text-slate-400">Temp</dt>
+                <dd className="text-sm text-slate-700">{v.temp_c ?? '—'} °C</dd>
+              </div>
+              <div>
+                <dt className="text-[11px] uppercase tracking-wide text-slate-400">SpO₂</dt>
+                <dd className="text-sm text-slate-700">{v.spo2 ?? '—'} %</dd>
+              </div>
+            </dl>
+          </li>
+        ))}
+      </ul>
+
+      {/* Desktop / tablet: the full readings table. */}
+      <div className="hidden overflow-x-auto sm:block">
         <table className="w-full min-w-[620px] text-left text-sm">
           <thead>
             <tr className="border-b border-slate-100 text-[11px] uppercase tracking-wide text-slate-400">
