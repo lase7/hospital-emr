@@ -19,6 +19,7 @@ import schemas
 from auth import BILLING_ROLES, BILLING_SETTLE_ROLES, require_roles
 from database import get_db
 from models import Invoice, Patient, User, utcnow
+from scoping import assigned_patient_ids, scoped_to_user
 
 router = APIRouter(prefix="/invoices", tags=["invoices"])
 
@@ -69,8 +70,7 @@ def list_invoices(
     ),
     skip: int = Query(0, ge=0),
     limit: int = Query(200, ge=1, le=500),
-    db: Session = Depends(get_db),
-    _user: User = Depends(_BILLING),
+    current_user: User = Depends(_BILLING),
 ):
     """List every invoice raised in the hospital (newest first)."""
     query = db.query(Invoice)
@@ -78,6 +78,8 @@ def list_invoices(
         query = query.filter(Invoice.patient_id == patient_id)
     if status_filter is not None:
         query = query.filter(Invoice.status == status_filter)
+    if scoped_to_user(current_user):
+        query = query.filter(Invoice.patient_id.in_(assigned_patient_ids(current_user)))
     return (
         query.order_by(Invoice.created_at.desc(), Invoice.id.desc())
         .offset(skip)

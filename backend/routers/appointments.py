@@ -8,6 +8,7 @@ import schemas
 from auth import CARE_TEAM_ROLES, require_roles
 from database import get_db
 from models import Appointment, User
+from scoping import scoped_to_user
 
 router = APIRouter(prefix="/appointments", tags=["appointments"])
 
@@ -19,11 +20,11 @@ def list_appointments(
     patient_id: Optional[int] = Query(None),
     doctor_id: Optional[int] = Query(None),
     status_filter: Optional[schemas.AppointmentStatus] = Query(None, alias="status"),
-    db: Session = Depends(get_db),
-    _user: User = Depends(_care_team),
+    current_user: User = Depends(_care_team),
 ):
-    """List appointments across the hospital, with optional filters."""
-    query = db.query(Appointment)
+    """List appointments, filtered. A physician sees only their own bookings."""
+    if scoped_to_user(current_user):
+        query = query.filter(Appointment.doctor_id == current_user.id)
     if patient_id is not None:
         query = query.filter(Appointment.patient_id == patient_id)
     if doctor_id is not None:
@@ -37,12 +38,17 @@ def list_appointments(
 def get_appointment(
     appointment_id: int,
     db: Session = Depends(get_db),
-    _user: User = Depends(_care_team),
+    current_user: User = Depends(_care_team),
 ):
     """Fetch a single appointment by id."""
     appointment = db.get(Appointment, appointment_id)
     if appointment is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Appointment not found"
+        )
+    if scoped_to_user(current_user) and appointment.doctor_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to view this appointment",
         )
     return appointment
