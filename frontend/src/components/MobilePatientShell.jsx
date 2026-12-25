@@ -23,26 +23,9 @@ import PortalCircles from '../pages/PortalCircles'
 import PortalPrivacy from '../pages/PortalPrivacy'
 import PortalProfile from '../pages/PortalProfile'
 
-/**
- * Mobile-first patient portal: a WhatsApp-style, swipeable tab shell that is
- * only mounted on screens narrower than the `md` (768px) breakpoint.
- *
- * Layout:
- *   • teal app bar  (64px) — hospital title + Profile / Logout shortcuts
- *   • sticky tab bar (40px) — one short label per portal section + badges
- *   • a horizontal, CSS scroll-snap track (100dvh - 104px) whose full-width
- *     panes each host an existing portal page and scroll vertically on their
- *     own — so swiping and scrolling never fight each other.
- *
- * Navigation is two-way: swiping updates the active tab + underline and the
- * URL, while tapping a tab (or deep-linking to e.g. /portal/billing) scrolls
- * the track to the matching pane. Heavy pages are mounted lazily on first
- * visit and then kept alive so their state survives swipes.
- */
-
 const APP_BAR_H = 64
 const TAB_BAR_H = 40
-const CHROME_H = APP_BAR_H + TAB_BAR_H // 104px — pane height = calc(100dvh - 104px)
+const CHROME_H = APP_BAR_H + TAB_BAR_H // 104px
 
 /** Portal sections, in swipe order. `badge` maps to a live counter. */
 const TABS = [
@@ -60,7 +43,6 @@ const TABS = [
 
 const PROFILE_INDEX = TABS.findIndex((tab) => tab.key === 'profile')
 
-/** Resolve a URL path to its tab index (exact match, then prefix, else Home). */
 function indexForPath(pathname) {
   const exact = TABS.findIndex((tab) => tab.path === pathname)
   if (exact >= 0) return exact
@@ -70,46 +52,64 @@ function indexForPath(pathname) {
   return prefix >= 0 ? prefix : 0
 }
 
-function clamp(value, min, max) {
-  return Math.max(min, Math.min(max, value))
-}
-
 export default function MobilePatientShell() {
   const { logout } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
 
-  // Live, WhatsApp-style counters for the tab bar.
   const unreadMessages = useUnreadMessages()
   const [unpaidBills, setUnpaidBills] = useState(0)
 
-  const trackRef = useRef(null) // horizontal scroll-snap container
-  const tabBarRef = useRef(null) // horizontal tab strip
-  const tabRefs = useRef([]) // one ref per tab button (for the underline)
+  const trackRef = useRef(null)
+  const tabBarRef = useRef(null)
+  const tabRefs = useRef([])
+  const paneRefs = useRef([])
   const activeIndexRef = useRef(indexForPath(location.pathname))
   const pathRef = useRef(location.pathname)
   const urlSyncTimer = useRef(null)
-  const rafRef = useRef(null)
+  const programmaticScrollRef = useRef(false)
+  const programmaticTimer = useRef(null)
 
   const [activeIndex, setActiveIndex] = useState(activeIndexRef.current)
-  // Panes are mounted on first visit, then kept alive so state survives swipes.
   const [visited, setVisited] = useState(() => new Set([activeIndexRef.current]))
   const [underline, setUnderline] = useState({ left: 0, width: 0 })
 
-  /** Single source of truth for "which tab is active" + lazy pane mounting. */
   const commitActive = useCallback((index) => {
     activeIndexRef.current = index
     setActiveIndex(index)
     setVisited((prev) => (prev.has(index) ? prev : new Set(prev).add(index)))
   }, [])
 
-  // ---- unpaid-bills badge -------------------------------------------------
+  const scrollToPane = useCallback((index, behavior = 'smooth') => {
+    const container = trackRef.current
+    const pane = paneRefs.current[index]
+    if (!container || !pane) return
+    programmaticScrollRef.current = true
+    if (programmaticTimer.current) clearTimeout(programmaticTimer.current)
+    programmaticTimer.current = setTimeout(() => {
+      programmaticScrollRef.current = false
+    }, 800)
+    container.scrollTo({ left: pane.offsetLeft, behavior })
+  }, [])
+
+  const scheduleUrlSync = useCallback(
+    (index) => {
+      if (urlSyncTimer.current) clearTimeout(urlSyncTimer.current)
+      urlSyncTimer.current = setTimeout(() => {
+        const tab = TABS[index]
+        if (pathRef.current !== tab.path) navigate(tab.path, { replace: true })
+      }, 160)
+    },
+    [navigate],
+  )
+
+  // Unpaid bills badge
   const refreshBills = useCallback(async () => {
     try {
       const { data } = await api.get('/portal/invoices')
       setUnpaidBills(data.filter((invoice) => invoice.status === 'unpaid').length)
     } catch {
-      // A badge is best-effort — never disrupt the shell on a failed fetch.
+      // Best-effort badge
     }
   }, [])
 
@@ -124,57 +124,66 @@ export default function MobilePatientShell() {
     return () => window.removeEventListener(PORTAL_BILLS_CHANGED, handleBillsChanged)
   }, [refreshBills])
 
-  // ---- keep a ref of the current path (for cheap no-op navigation guards) --
   useEffect(() => {
     pathRef.current = location.pathname
   }, [location.pathname])
 
-  // ---- initial position: honour a deep link without an animation ----------
+  // Initial deep-link positioning
   useLayoutEffect(() => {
-    const track = trackRef.current
     const index = indexForPath(pathRef.current)
     commitActive(index)
-    if (track) track.scrollLeft = index * track.clientWidth
+    scrollToPane(index, 'auto')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // ---- URL -> track: deep links and in-page <Link>s scroll the panes ------
+  // URL -> track sync
   useEffect(() => {
     const index = indexForPath(location.pathname)
     if (index === activeIndexRef.current) return
-    const track = trackRef.current
-    if (track) {
-      const target = index * track.clientWidth
-      if (Math.abs(track.scrollLeft - target) > 4) {
-        track.scrollTo({ left: target, behavior: 'smooth' })
-      }
-    }
     commitActive(index)
-  }, [location.pathname, commitActive])
+    scrollToPane(index, 'smooth')
+  }, [location.pathname, commitActive, scrollToPane])
 
-  // ---- track -> URL + active tab: fires while the user swipes ------------
-  const handleScroll = useCallback(() => {
-    if (rafRef.current) return
-    rafRef.current = requestAnimationFrame(() => {
-      rafRef.current = null
-      const track = trackRef.current
-      if (!track) return
-      const width = track.clientWidth || 1
-      const index = clamp(Math.round(track.scrollLeft / width), 0, TABS.length - 1)
-      if (index === activeIndexRef.current) return
-
-      commitActive(index)
-      // Reflect the settled tab in the URL (replace, so we don't pollute
-      // history with every intermediate swipe).
-      if (urlSyncTimer.current) clearTimeout(urlSyncTimer.current)
-      urlSyncTimer.current = setTimeout(() => {
-        const tab = TABS[index]
-        if (pathRef.current !== tab.path) navigate(tab.path, { replace: true })
-      }, 160)
+  // Track -> active tab sync via IntersectionObserver
+  useEffect(() => {
+    const container = trackRef.current
+    if (!container || typeof IntersectionObserver === 'undefined') return undefined
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (programmaticScrollRef.current) return
+        let best = null
+        for (const entry of entries) {
+          if (entry.isIntersecting && (!best || entry.intersectionRatio > best.intersectionRatio)) {
+            best = entry
+          }
+        }
+        if (!best) return
+        const index = Number(best.target.dataset.index)
+        if (Number.isNaN(index) || index === activeIndexRef.current) return
+        commitActive(index)
+        scheduleUrlSync(index)
+      },
+      { root: container, threshold: 0.6 },
+    )
+    paneRefs.current.forEach((pane) => {
+      if (pane) observer.observe(pane)
     })
-  }, [commitActive, navigate])
+    return () => observer.disconnect()
+  }, [commitActive, scheduleUrlSync])
 
-  // ---- active tab -> sliding underline + keep the tab visible ------------
+  // Release programmatic scroll lock when scroll settles
+  useEffect(() => {
+    const track = trackRef.current
+    if (!track) return undefined
+    function handleScrollEnd() {
+      programmaticScrollRef.current = false
+      if (programmaticTimer.current) clearTimeout(programmaticTimer.current)
+    }
+    track.addEventListener('scrollend', handleScrollEnd)
+    return () => track.removeEventListener('scrollend', handleScrollEnd)
+  }, [])
+
+  // Active tab -> sliding underline + keep tab scrolled into view
   useLayoutEffect(() => {
     const button = tabRefs.current[activeIndex]
     if (!button) return
@@ -187,28 +196,26 @@ export default function MobilePatientShell() {
     }
   }, [activeIndex])
 
-  // ---- realign on rotation / resize --------------------------------------
+  // Realign on rotation / resize
   useEffect(() => {
     function handleResize() {
       const button = tabRefs.current[activeIndexRef.current]
       if (button) setUnderline({ left: button.offsetLeft, width: button.offsetWidth })
-      const track = trackRef.current
-      if (track) track.scrollLeft = activeIndexRef.current * track.clientWidth
+      scrollToPane(activeIndexRef.current, 'auto')
     }
     window.addEventListener('resize', handleResize)
     return () => window.removeEventListener('resize', handleResize)
-  }, [])
+  }, [scrollToPane])
 
-  // ---- cleanup pending timers --------------------------------------------
   useEffect(
     () => () => {
       if (urlSyncTimer.current) clearTimeout(urlSyncTimer.current)
-      if (rafRef.current) cancelAnimationFrame(rafRef.current)
+      if (programmaticTimer.current) clearTimeout(programmaticTimer.current)
     },
     [],
   )
 
-  // ---- WhatsApp-style document title (unread count) ----------------------
+  // WhatsApp-style unread count in document title
   useEffect(() => {
     const base = document.title.replace(/^\(\d+\)\s*/, '')
     document.title = unreadMessages > 0 ? `(${unreadMessages}) ${base}` : base
@@ -217,17 +224,11 @@ export default function MobilePatientShell() {
     }
   }, [unreadMessages])
 
-  /** Tap a tab: update state + URL and smoothly scroll to its pane. */
   function selectTab(index) {
-    const track = trackRef.current
     const tab = TABS[index]
     commitActive(index)
     if (pathRef.current !== tab.path) navigate(tab.path, { replace: true })
-    if (!track) return
-    const target = index * track.clientWidth
-    if (Math.abs(track.scrollLeft - target) > 4) {
-      track.scrollTo({ left: target, behavior: 'smooth' })
-    }
+    scrollToPane(index, 'smooth')
   }
 
   function handleLogout() {
@@ -236,10 +237,10 @@ export default function MobilePatientShell() {
   }
 
   return (
-    <div className="flex h-[100dvh] flex-col overflow-hidden bg-slate-50">
+    <div className="fixed inset-0 flex h-[100dvh] w-screen max-w-[100vw] flex-col overflow-hidden bg-slate-50">
       {/* App bar */}
       <header
-        className="flex shrink-0 items-center justify-between bg-brand-600 px-3 text-white shadow-sm"
+        className="flex w-full shrink-0 items-center justify-between bg-brand-600 px-3 text-white shadow-sm"
         style={{ height: APP_BAR_H }}
       >
         <div className="flex min-w-0 items-center gap-2.5">
@@ -251,7 +252,7 @@ export default function MobilePatientShell() {
             <p className="truncate text-[11px] text-white/70">Patient Portal</p>
           </div>
         </div>
-        <div className="flex items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"
             onClick={() => selectTab(PROFILE_INDEX)}
@@ -273,12 +274,12 @@ export default function MobilePatientShell() {
         </div>
       </header>
 
-      {/* Sticky tab bar with a sliding underline */}
-      <div className="relative z-10 shrink-0 bg-brand-600 shadow-sm">
+      {/* Sticky tab bar with sliding underline */}
+      <div className="relative z-10 w-full shrink-0 bg-brand-600 shadow-sm">
         <nav
           ref={tabBarRef}
           aria-label="Patient portal sections"
-          className="scrollbar-hide flex items-stretch overflow-x-auto overscroll-x-contain"
+          className="scrollbar-hide relative flex w-full items-stretch overflow-x-auto overscroll-x-contain"
           style={{ height: TAB_BAR_H }}
         >
           {TABS.map((tab, index) => {
@@ -311,7 +312,6 @@ export default function MobilePatientShell() {
               </button>
             )
           })}
-          {/* Sliding underline indicator (scrolls with the strip). */}
           <span
             aria-hidden="true"
             className="pointer-events-none absolute bottom-0 h-0.5 rounded-full bg-white transition-all duration-300 ease-out"
@@ -323,20 +323,23 @@ export default function MobilePatientShell() {
       {/* Swipeable pane track */}
       <div
         ref={trackRef}
-        onScroll={handleScroll}
-        className="scrollbar-hide flex flex-1 snap-x snap-mandatory overflow-x-auto overscroll-x-contain"
+        className="scrollbar-hide relative flex w-full max-w-[100vw] flex-1 snap-x snap-mandatory overflow-x-auto overscroll-x-contain"
       >
         {TABS.map((tab, index) => {
           const { Component } = tab
           return (
             <section
               key={tab.key}
+              ref={(el) => {
+                paneRefs.current[index] = el
+              }}
+              data-index={index}
               aria-label={tab.label}
               aria-hidden={index !== activeIndex}
-              className="min-w-full shrink-0 snap-start snap-always overflow-y-auto"
+              className="w-screen min-w-full max-w-[100vw] shrink-0 basis-full box-border overflow-x-hidden overflow-y-auto snap-start snap-always"
               style={{ height: `calc(100dvh - ${CHROME_H}px)` }}
             >
-              <div className="px-4 pb-24 pt-4">
+              <div className="w-full max-w-full min-w-0 overflow-x-hidden break-words px-4 pb-24 pt-4">
                 {visited.has(index) ? <Component /> : null}
               </div>
             </section>
