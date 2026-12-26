@@ -70,6 +70,7 @@ def list_invoices(
     ),
     skip: int = Query(0, ge=0),
     limit: int = Query(200, ge=1, le=500),
+    db: Session = Depends(get_db),
     current_user: User = Depends(_BILLING),
 ):
     """List every invoice raised in the hospital (newest first)."""

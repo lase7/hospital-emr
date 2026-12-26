@@ -20,9 +20,11 @@ def list_appointments(
     patient_id: Optional[int] = Query(None),
     doctor_id: Optional[int] = Query(None),
     status_filter: Optional[schemas.AppointmentStatus] = Query(None, alias="status"),
+    db: Session = Depends(get_db),
     current_user: User = Depends(_care_team),
 ):
     """List appointments, filtered. A physician sees only their own bookings."""
+    query = db.query(Appointment)
     if scoped_to_user(current_user):
         query = query.filter(Appointment.doctor_id == current_user.id)
     if patient_id is not None:
