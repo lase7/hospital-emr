@@ -259,7 +259,7 @@ def test_ws_requires_a_valid_token(client, peer_setup):
         with pytest.raises(WebSocketDisconnect) as excinfo:
             with client.websocket_connect(url):
                 pass
-        assert excinfo.value.code == 4401
+        assert excinfo.value.code == 1008
 
 
 def test_ws_allows_every_staff_role(client, storekeeper_headers):
@@ -272,7 +272,7 @@ def test_ws_rejects_unlinked_patient(client, patient_headers):
     with pytest.raises(WebSocketDisconnect) as excinfo:
         with client.websocket_connect(_ws_url(patient_headers)):
             pass
-    assert excinfo.value.code == 4403
+    assert excinfo.value.code == 1008
 
 
 # --------------------------------------------------------------------------- #
@@ -301,7 +301,7 @@ def test_ws_receives_a_message_sent_over_rest(client, peer_setup):
         assert _send(client, b, cid, "Posted over HTTP").status_code == 201
 
         event = ws.receive_json()
-        assert event["type"] == "message"
+        assert event["type"] == "new_message"
         assert event["conversation_id"] == cid
         assert event["message"]["body"] == "Posted over HTTP"
         assert event["message"]["is_mine"] is False
@@ -324,7 +324,7 @@ def test_ws_send_persists_and_broadcasts_to_both(client, peer_setup):
 
             # The sender gets the confirmed (echoed) copy, flagged as theirs.
             echo = ws_a.receive_json()
-            assert echo["type"] == "message"
+            assert echo["type"] == "new_message"
             assert echo["message"]["body"] == "Live from A"
             assert echo["message"]["is_mine"] is True
             assert echo["message"]["sender_handle"] == "QuietRiver"
@@ -415,8 +415,98 @@ def test_staff_socket_receives_patient_message(client, peer_setup):
         _send(client, headers, cid, "Quick follow-up question")
 
         event = ws.receive_json()
-        assert event["type"] == "message"
+        assert event["type"] == "new_message"
         assert event["message"]["body"] == "Quick follow-up question"
         assert event["message"]["is_mine"] is False
         # Care-team threads expose the patient's real name to staff.
         assert event["message"]["sender_name"] == "Alice Adams"
+
+
+
+# --------------------------------------------------------------------------- #
+# WebSocket — the Stage 5 event contract (``new_message`` / ``messages_read``)
+# --------------------------------------------------------------------------- #
+def test_ws_new_message_event_uses_thread_id(client, peer_setup):
+    a, b = peer_setup["headers_a"], peer_setup["headers_b"]
+    cid = _start_peer_buddy(client, a, "GraceNote", message="Hi").json()["id"]
+
+    with client.websocket_connect(_ws_url(a)) as ws:
+        assert ws.receive_json()["type"] == "ready"
+
+        assert _send(client, b, cid, "Anybody there?").status_code == 201
+
+        event = ws.receive_json()
+        assert event["type"] == "new_message"
+        # Both spellings of the thread id are present for the frontend.
+        assert event["thread_id"] == cid
+        assert event["conversation_id"] == cid
+        assert event["message"]["body"] == "Anybody there?"
+        assert event["message"]["is_mine"] is False
+
+
+def test_ws_messages_read_event_when_thread_opened(client, peer_setup):
+    a = peer_setup["headers_a"]
+    cid = _start_peer_buddy(client, a, "GraceNote", message="Hi").json()["id"]
+
+    with client.websocket_connect(_ws_url(a)) as ws:
+        assert ws.receive_json()["type"] == "ready"
+
+        # Opening the thread over REST stamps ``last_read_at`` and pushes a
+        # ``messages_read`` event so every open tab clears its badge.
+        client.get(f"/portal/messages/conversations/{cid}", headers=a)
+
+        event = ws.receive_json()
+        assert event["type"] == "messages_read"
+        assert event["thread_id"] == cid
+        assert event["conversation_id"] == cid
+
+
+def test_ws_ping_pong_heartbeat(client, peer_setup):
+    """A raw ``ping`` text frame is answered with ``pong`` (keeps proxies open)."""
+    a = peer_setup["headers_a"]
+    with client.websocket_connect(_ws_url(a)) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_text("ping")
+        assert ws.receive_text() == "pong"
+        # Still usable afterwards: unknown frames are dropped, then a second
+        # heartbeat still round-trips.
+        ws.send_json({"type": "typing", "conversation_id": 999999})
+        ws.send_text("ping")
+        assert ws.receive_text() == "pong"
+
+
+
+def test_ws_fans_out_to_every_tab_of_the_same_user(client, peer_setup):
+    """A message reaches *each* socket a user has open (tabs / devices)."""
+    a, b = peer_setup["headers_a"], peer_setup["headers_b"]
+    cid = _start_peer_buddy(client, a, "GraceNote", message="Hi").json()["id"]
+
+    with client.websocket_connect(_ws_url(a)) as ws_one:
+        assert ws_one.receive_json()["type"] == "ready"
+        with client.websocket_connect(_ws_url(a)) as ws_two:
+            assert ws_two.receive_json()["type"] == "ready"
+
+            assert _send(client, b, cid, "Two devices").status_code == 201
+
+            for ws in (ws_one, ws_two):
+                event = ws.receive_json()
+                assert event["type"] == "new_message"
+                assert event["message"]["body"] == "Two devices"
+
+
+def test_ws_messages_read_reaches_every_tab(client, peer_setup):
+    """Opening a thread clears the badge on every socket the user has open."""
+    a = peer_setup["headers_a"]
+    cid = _start_peer_buddy(client, a, "GraceNote", message="Hi").json()["id"]
+
+    with client.websocket_connect(_ws_url(a)) as ws_one:
+        assert ws_one.receive_json()["type"] == "ready"
+        with client.websocket_connect(_ws_url(a)) as ws_two:
+            assert ws_two.receive_json()["type"] == "ready"
+
+            client.get(f"/portal/messages/conversations/{cid}", headers=a)
+
+            for ws in (ws_one, ws_two):
+                event = ws.receive_json()
+                assert event["type"] == "messages_read"
+                assert event["thread_id"] == cid

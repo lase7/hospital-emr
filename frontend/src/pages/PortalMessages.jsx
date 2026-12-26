@@ -420,27 +420,39 @@ export default function PortalMessages() {
   // conversations arrive here, whether they were sent over REST or the socket.
   const handleSocketEvent = useCallback(
     (event) => {
-      if (event.type === 'message') {
+      const threadId = event?.thread_id ?? event?.conversation_id
+      if (event.type === 'new_message' || event.type === 'message') {
         const incoming = event.message
-        if (event.conversation_id === activeIdRef.current) {
+        if (!incoming) return
+        if (threadId === activeIdRef.current) {
           setThread((current) => {
-            if (!current || current.id !== event.conversation_id) return current
+            if (!current || current.id !== threadId) return current
             if (current.messages.some((m) => m.id === incoming.id)) return current
             return { ...current, messages: [...current.messages, incoming] }
           })
+          // The thread is open, so mark the new message read server-side too.
+          // That also fans `messages_read` out to every other tab/device.
+          if (!incoming.is_mine) {
+            api.get(`/portal/messages/conversations/${threadId}`).catch(() => {})
+          }
         }
         // Refresh inbox ordering / previews / unread badges.
         loadConversations()
+      } else if (event.type === 'messages_read') {
+        // A thread was read (here or in another tab) — clear its badge.
+        setConversations((rows) =>
+          rows.map((row) => (row.id === threadId ? { ...row, unread_count: 0 } : row)),
+        )
       } else if (event.type === 'typing') {
-        if (event.conversation_id !== activeIdRef.current) return
+        if (threadId !== activeIdRef.current) return
         const who = event.sender_handle || event.sender_name
         if (!who) return
-        setTyping((current) => ({ ...current, [event.conversation_id]: who }))
+        setTyping((current) => ({ ...current, [threadId]: who }))
         window.setTimeout(() => {
           setTyping((current) => {
-            if (current[event.conversation_id] !== who) return current
+            if (current[threadId] !== who) return current
             const next = { ...current }
-            delete next[event.conversation_id]
+            delete next[threadId]
             return next
           })
         }, 4000)

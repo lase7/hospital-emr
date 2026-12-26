@@ -1771,14 +1771,19 @@ class MessageSocketEvent(BaseModel):
 
     ``type`` is one of:
 
-    * ``ready``   — sent once, right after the socket is accepted (carries the
-      conversation ids the user currently takes part in).
-    * ``message`` — a new message arrived in one of the user's conversations.
-    * ``typing``  — a participant in one of the user's conversations is
+    * ``ready``         — sent once, right after the socket is accepted (carries
+      the conversation ids the user currently takes part in).
+    * ``new_message``   — a new message arrived in one of the user's
+      conversations. ``is_mine`` is per-viewer, so each open tab of a
+      participant receives its own copy.
+    * ``messages_read`` — a thread the user takes part in was marked read (also
+      fanned out to the sender's other tabs/devices).
+    * ``typing``        — a participant in one of the user's conversations is
       composing a reply.
     """
 
-    type: Literal["ready", "message", "typing"]
+    type: Literal["ready", "new_message", "messages_read", "typing"]
+    thread_id: Optional[int] = None
     conversation_id: Optional[int] = None
     conversation_ids: Optional[List[int]] = None
     message: Optional[MessageOut] = None

@@ -44,7 +44,6 @@ from fastapi import (
     Query,
     WebSocket,
     WebSocketDisconnect,
-    WebSocketException,
     status,
 )
 from sqlalchemy import func, or_
@@ -69,6 +68,7 @@ from models import (
     utcnow,
 )
 from routers.portal import _linked_patient
+from ws_manager import manager
 
 portal_router = APIRouter(prefix="/portal/messages", tags=["messaging"])
 staff_router = APIRouter(prefix="/messages", tags=["messaging"])
@@ -79,10 +79,6 @@ _staff_guard = require_roles(*MESSAGING_STAFF_ROLES)
 
 # How much of the latest message body to show as an inbox preview.
 PREVIEW_LENGTH = 80
-
-# Custom WebSocket close codes (4000-4999 are reserved for applications).
-_WS_UNAUTHORIZED = 4401
-_WS_FORBIDDEN = 4403
 
 _OPT_IN_REQUIRED = (
     "Join the community first — choose a display handle and accept the "
@@ -97,48 +93,12 @@ _BLOCKED = (
 # In-process real-time hub
 #
 # A single ``/ws/messages`` socket serves *every* conversation a user takes
-# part in. Each connection owns an outbox queue; because all socket handling
-# runs on the one uvicorn event loop the dict mutations below are atomic (they
-# never await), so no lock is required — the same approach the Live Healing
-# Circles hub uses.
+# part in. The shared :mod:`ws_manager` owns the ``user_id -> set[WebSocket]``
+# map and the per-socket outbox queues, so the sync REST handlers and the async
+# socket handlers fan out through exactly the same code path.
 # --------------------------------------------------------------------------- #
-class MessageHub:
-    """Tracks live ``/ws/messages`` connections and fans out private events."""
-
-    def __init__(self) -> None:
-        # user_id -> {websocket: outbox queue}. A user may have several tabs.
-        self._connections: Dict[int, Dict[WebSocket, "asyncio.Queue[dict]"]] = {}
-
-    def register(self, user_id: int, websocket: WebSocket) -> "asyncio.Queue[dict]":
-        """Add a connection for ``user_id`` and return its outbox queue."""
-        queue: "asyncio.Queue[dict]" = asyncio.Queue()
-        self._connections.setdefault(user_id, {})[websocket] = queue
-        return queue
-
-    def unregister(self, user_id: int, websocket: WebSocket) -> None:
-        """Remove a connection (dropping an empty user bucket)."""
-        room = self._connections.get(user_id)
-        if not room:
-            return
-        room.pop(websocket, None)
-        if not room:
-            self._connections.pop(user_id, None)
-
-    def online(self, user_id: int) -> int:
-        """How many connections ``user_id`` currently holds open."""
-        return len(self._connections.get(user_id, {}))
-
-    def send_to_user(self, user_id: int, payload: dict) -> None:
-        """Queue ``payload`` for every connection belonging to ``user_id``."""
-        for queue in list(self._connections.get(user_id, {}).values()):
-            queue.put_nowait(payload)
-
-    def reset(self) -> None:
-        """Drop every connection (used by tests / a fresh process)."""
-        self._connections.clear()
-
-
-hub = MessageHub()
+# Backwards-compatible alias: tests and older call sites refer to ``hub``.
+hub = manager
 
 
 # --------------------------------------------------------------------------- #
@@ -499,28 +459,47 @@ def _portal_summary(
 def _message_socket_event(
     db: Session, conversation: Conversation, message: Message, viewer_user_id: int
 ) -> dict:
-    """The ``message`` payload for the live socket, tailored to one viewer.
+    """The ``new_message`` payload for the live socket, tailored to one viewer.
 
     ``is_mine`` is per-viewer, so each recipient gets their own copy of the
-    serialised message (identity is still conversation-type aware).
+    serialised message (identity is still conversation-type aware). Both
+    ``conversation_id`` and ``thread_id`` are included so the frontend can use
+    either spelling when routing the event to the active thread.
     """
     serialized = _serialize_messages(db, conversation, [message], viewer_user_id)[0]
     return {
-        "type": "message",
+        "type": "new_message",
         "conversation_id": conversation.id,
+        "thread_id": conversation.id,
         "message": serialized.model_dump(mode="json"),
+    }
+
+
+def _read_socket_event(conversation: Conversation) -> dict:
+    """The ``messages_read`` event that clears a user's unread badge."""
+    return {
+        "type": "messages_read",
+        "thread_id": conversation.id,
+        "conversation_id": conversation.id,
     }
 
 
 def _broadcast_message(
     db: Session, conversation: Conversation, message: Message
 ) -> None:
-    """Fan a freshly stored message out to every connected participant."""
+    """Fan a freshly stored message out to every connected participant.
+
+    This deliberately includes the sender's *other* tabs/devices, each of which
+    receives its own ``is_mine=True`` copy so the thread stays in sync
+    everywhere. Sending also marks the thread read, so those tabs get a
+    ``messages_read`` event at the same time.
+    """
     for participant in conversation.participants:
         hub.send_to_user(
             participant.user_id,
             _message_socket_event(db, conversation, message, participant.user_id),
         )
+    hub.send_to_user(message.sender_user_id, _read_socket_event(conversation))
 
 
 def _create_message(
@@ -794,6 +773,8 @@ def get_conversation(
 
     participant.last_read_at = utcnow()
     db.commit()
+    # Let every open tab/device clear its unread badge for this thread.
+    hub.send_to_user(current_user.id, _read_socket_event(conversation))
 
     messages = (
         db.query(Message)
@@ -1137,6 +1118,8 @@ def get_staff_conversation(
 
     participant.last_read_at = utcnow()
     db.commit()
+    # Let every open tab/device clear its unread badge for this thread.
+    hub.send_to_user(current_user.id, _read_socket_event(conversation))
 
     messages = (
         db.query(Message)
@@ -1216,10 +1199,14 @@ def _conversation_ids_for(db: Session, user_id: int) -> List[int]:
 
 async def _pump(websocket: WebSocket, queue: "asyncio.Queue[dict]") -> None:
     """Drain a connection's outbox to the socket until it closes."""
+    lock = hub.send_lock(websocket)
     try:
         while True:
             payload = await queue.get()
-            await websocket.send_json(payload)
+            # Serialise with the inbound ping responder so two tasks never
+            # write to the same ASGI socket at once.
+            async with lock:
+                await websocket.send_json(payload)
     except asyncio.CancelledError:
         raise
     except Exception:  # pragma: no cover - client vanished mid-send
@@ -1302,17 +1289,15 @@ async def messages_socket(
     # --- authenticate + authorise *before* accepting the socket ---
     user = _ws_user(db, token)
     if user is None:
-        raise WebSocketException(
-            code=_WS_UNAUTHORIZED, reason="Invalid or missing token"
-        )
+        # 1008 = Policy Violation (invalid / expired token).
+        await websocket.close(code=1008, reason="Invalid or expired token")
+        return
     if user.role != "patient" and user.role not in MESSAGING_STAFF_ROLES:
-        raise WebSocketException(
-            code=_WS_FORBIDDEN, reason="Messaging access only"
-        )
+        await websocket.close(code=1008, reason="Messaging access only")
+        return
     if user.role == "patient" and _patient_for_user(db, user.id) is None:
-        raise WebSocketException(
-            code=_WS_FORBIDDEN, reason="No linked patient record"
-        )
+        await websocket.close(code=1008, reason="No linked patient record")
+        return
 
     conversation_ids = _conversation_ids_for(db, user.id)
     await websocket.accept()
@@ -1324,6 +1309,13 @@ async def messages_socket(
     try:
         while True:
             raw = await websocket.receive_text()
+            # Raw heartbeat frames keep Render's proxy from closing idle
+            # sockets. They are not JSON and never touch the database.
+            if raw.strip() == "ping":
+                lock = hub.send_lock(websocket)
+                async with lock:
+                    await websocket.send_text("pong")
+                continue
             await _handle_socket_frame(db, user, raw)
     except WebSocketDisconnect:
         pass

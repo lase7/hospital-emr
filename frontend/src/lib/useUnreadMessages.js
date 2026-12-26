@@ -11,19 +11,20 @@ import useMessagesSocket from './useMessagesSocket'
  * live on *every* page — not just while the messaging inbox is open. It:
  *
  *  * fetches `/portal/messages/unread-count` for patients, or
- *    `/messages/unread-count` for staff, on mount (and whenever the user
+ *    `/messages/unread-count` for staff, on mount (and whenever the role
  *    changes),
- *  * listens to the live `/ws/messages` socket so a new message anywhere bumps
- *    the badge straight away,
- *  * keeps a lightweight 15s fallback poll in case the socket is blocked,
- *  * listens for a custom `messages:read` event (dispatched as soon as a
- *    conversation is opened) so the badge clears immediately.
+ *  * listens to the shared `/ws/messages` socket: `new_message` bumps the badge
+ *    instantly, while `messages_read` (and `ready`, after a reconnect) re-syncs
+ *    it with the server,
+ *  * only falls back to a gentle 15s poll while the socket is *not* online,
+ *  * listens for a custom `messages:read` event so the badge clears the moment
+ *    a conversation is opened.
  */
 
 /** DOM event dispatched whenever the user opens/reads a conversation. */
 export const MESSAGES_READ_EVENT = 'messages:read'
 
-/** Fallback polling interval (ms) when the live socket is unavailable. */
+/** Fallback polling interval (ms), used only while the live socket is down. */
 const POLL_INTERVAL_MS = 15000
 
 /**
@@ -63,42 +64,47 @@ export default function useUnreadMessages() {
       }
     } catch {
       // A transient failure must never disrupt the app shell — keep the last
-      // known count and try again on the next poll / socket event.
+      // known count and try again on the next socket event / poll.
     }
   }, [endpoint])
 
   // Fetch on mount / when the signed-in role (and therefore endpoint) changes.
   useEffect(() => {
     mountedRef.current = true
-    if (!enabled) {
-      setUnreadCount(0)
-      return undefined
-    }
-    refresh()
+    if (enabled) refresh()
     return () => {
       mountedRef.current = false
     }
   }, [enabled, refresh])
 
-  // Live socket: any new message for any of the user's conversations -> re-sync
-  // the total. The server emits `message` events (aliased as `message:new`).
   const handleSocketEvent = useCallback(
     (event) => {
       const type = event?.type
-      if (type === 'message' || type === 'message:new') {
+      if (type === 'new_message' || type === 'message' || type === 'message:new') {
+        // A sender's *other* tabs also receive the event, flagged `is_mine`;
+        // those must not bump the badge.
+        if (event?.message?.is_mine) return
+        // Bump immediately for a snappy badge, then reconcile with the server.
+        setUnreadCount((count) => count + 1)
+        refresh()
+      } else if (type === 'messages_read' || type === 'ready') {
+        // Another tab read a thread, or we just (re)connected after being
+        // offline — re-sync so we never miss anything.
         refresh()
       }
     },
     [refresh],
   )
-  useMessagesSocket({ enabled, onEvent: handleSocketEvent })
 
-  // Lightweight fallback poll in case the socket never connects.
+  const { status } = useMessagesSocket({ enabled, onEvent: handleSocketEvent })
+
+  // Gentle fallback poll ONLY while the live socket is down. While online the
+  // socket is the fast path; polling on top would be needless traffic.
   useEffect(() => {
-    if (!enabled) return undefined
+    if (!enabled || status === 'online' || status === 'connecting') return undefined
     const timer = setInterval(refresh, POLL_INTERVAL_MS)
     return () => clearInterval(timer)
-  }, [enabled, refresh])
+  }, [enabled, status, refresh])
 
   // Clear the badge the moment a conversation is opened/read.
   useEffect(() => {
@@ -110,5 +116,5 @@ export default function useUnreadMessages() {
     return () => window.removeEventListener(MESSAGES_READ_EVENT, handleRead)
   }, [enabled, refresh])
 
-  return unreadCount
+  return enabled ? unreadCount : 0
 }

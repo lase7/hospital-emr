@@ -241,26 +241,31 @@ REST and the socket:
 One socket serves **every** conversation the signed-in user belongs to, so both
 the patient portal and the staff desk keep a single connection open for the page.
 Authentication/authorisation happen before the socket is accepted (bearer token
-as a `token` query parameter; role-checked, same close-code behaviour as circles).
+as a `token` query parameter; role-checked). An invalid/expired token, a
+non-messaging role or a patient with no linked chart is closed with `1008`
+(Policy Violation) **without** being accepted.
 
 Server → client events (see `schemas.MessageSocketEvent`):
 
 | `type` | Payload | Meaning |
 | ------ | ------- | ------- |
 | `ready` | `conversation_ids` | Sent once, right after the socket is accepted |
-| `message` | `conversation_id`, `message` (a `MessageOut`) | A new message in any of the caller's conversations |
+| `new_message` | `thread_id`, `conversation_id`, `message` (a `MessageOut`) | A new message in any of the caller's conversations (one copy per viewer, so `is_mine` is correct) |
+| `messages_read` | `thread_id`, `conversation_id` | A thread the caller takes part in was marked read (also fires in the sender's other tabs) |
 | `typing` | `conversation_id`, `sender_handle` / `sender_name`, `sender_avatar_color` | The counterpart is composing |
 
 Client → server frames are `{"type": "message", "conversation_id": …, "body": "…"}`
-and `{"type": "typing", "conversation_id": …}`. Malformed JSON, blank bodies and
-frames for conversations the caller is not part of are ignored rather than
-closing the socket.
+and `{"type": "typing", "conversation_id": …}`. A raw `ping` text frame is
+answered with a raw `pong` (keeps idle proxies from dropping the socket).
+Malformed JSON, blank bodies and frames for conversations the caller is not part
+of are ignored rather than closing the socket.
 
-Delivery is fanned out by an in-process `MessageHub` holding one outbox queue per
-connection (a `message` frame goes to participants with the per-recipient
-`is_mine` flag computed at serialisation time; a `typing` frame goes to the
-counterpart only). Like the circle hub this is **per-process**: a multi-worker
-deployment should swap it for Redis pub/sub. Sending over REST
+Delivery is fanned out by the in-process `ConnectionManager`
+(`ws_manager.py`), which holds one outbox queue per connection. A `new_message`
+event goes to every participant with the per-recipient `is_mine` flag computed at
+serialisation time (the sender also gets a `messages_read` for the thread); a
+`typing` frame goes to the counterpart only.
+Like the circle hub this is **per-process**: a multi-worker deployment should swap it for Redis pub/sub. Sending over REST
 (`POST /portal/messages/conversations/{id}/messages`) or the socket fans the
 message out to every connected participant, so both transports always agree —
 and the React client de-duplicates by message id in case it sees both.
