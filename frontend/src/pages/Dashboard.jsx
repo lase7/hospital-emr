@@ -78,7 +78,7 @@ function queueStatus(appt) {
   return new Date(appt.scheduled_at).getTime() <= Date.now() ? 'in_progress' : 'scheduled'
 }
 
-function KpiCard({ icon: Icon, label, value, hint, tone = 'neutral', to }) {
+function KpiCard({ icon: Icon, label, value, hint, tone = 'neutral', to, onClick }) {
   const tones = {
     neutral: 'bg-slate-100 text-slate-600',
     brand: 'bg-brand-50 text-brand-600',
@@ -92,6 +92,7 @@ function KpiCard({ icon: Icon, label, value, hint, tone = 'neutral', to }) {
       ? 'border-rose-200'
       : 'border-amber-200'
     : 'border-slate-200'
+  const interactive = Boolean(to || onClick)
   const body = (
     <>
       <span
@@ -112,7 +113,7 @@ function KpiCard({ icon: Icon, label, value, hint, tone = 'neutral', to }) {
         <p className="truncate text-xs font-medium text-slate-500">{label}</p>
         {hint ? <p className="truncate text-[11px] text-slate-400">{hint}</p> : null}
       </div>
-      {to ? (
+      {interactive ? (
         <ChevronRight className="ml-auto h-4 w-4 shrink-0 text-slate-300 transition group-hover:text-brand-500" />
       ) : null}
     </>
@@ -123,6 +124,17 @@ function KpiCard({ icon: Icon, label, value, hint, tone = 'neutral', to }) {
       <Link to={to} className={`${base} hover:border-brand-300 hover:shadow`}>
         {body}
       </Link>
+    )
+  }
+  if (onClick) {
+    return (
+      <button
+        type="button"
+        onClick={onClick}
+        className={`${base} w-full cursor-pointer text-left hover:border-brand-300 hover:shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40`}
+      >
+        {body}
+      </button>
     )
   }
   return <div className={base}>{body}</div>
@@ -162,6 +174,15 @@ export default function Dashboard() {
   const [railError, setRailError] = useState('')
   const [acknowledgingId, setAcknowledgingId] = useState(null)
   const [messagingId, setMessagingId] = useState(null)
+  // Drives the brief rose ring flash on the "Clinical safety" panel.
+  const [highlightSafety, setHighlightSafety] = useState(false)
+
+  // Auto-clear the flash ring a moment after it is triggered.
+  useEffect(() => {
+    if (!highlightSafety) return undefined
+    const timer = window.setTimeout(() => setHighlightSafety(false), 1500)
+    return () => window.clearTimeout(timer)
+  }, [highlightSafety])
 
   useEffect(() => {
     let active = true
@@ -322,6 +343,7 @@ export default function Dashboard() {
             ? 'abnormal vitals'
             : 'all recent vitals normal',
       tone: hasCritical ? 'red' : patientAlerts.length > 0 ? 'amber' : 'neutral',
+      onClick: handleClinicalAlertsClick,
     })
   }
   if (can(role, 'viewLab')) {
@@ -348,6 +370,21 @@ export default function Dashboard() {
   }
 
   const quickLinks = navItemsFor(role).filter((item) => item.to !== '/dashboard')
+
+  /**
+   * Scrolls the "Clinical safety" panel into view and briefly flashes a rose
+   * ring so the eye lands right on it. When nothing is flagged the panel is
+   * empty, so we route the clinician to the full Clinical Worklist instead.
+   */
+  function handleClinicalAlertsClick() {
+    const target = document.getElementById('clinical-safety')
+    if (patientAlerts.length === 0 || !target) {
+      navigate('/worklist')
+      return
+    }
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    setHighlightSafety(true)
+  }
 
   function handleQuickBill(appt, patient) {
     setBillPreset(patient ?? patientById[appt.patient_id] ?? null)
@@ -513,7 +550,14 @@ export default function Dashboard() {
             />
           ) : null}
 
-          <Card>
+          <Card
+            id="clinical-safety"
+            className={`scroll-mt-24 transition-all duration-500 ${
+              highlightSafety
+                ? 'ring-2 ring-rose-400 ring-offset-2 shadow-md shadow-rose-100'
+                : ''
+            }`}
+          >
             <CardHeader
               icon={Activity}
               title="Clinical safety"
