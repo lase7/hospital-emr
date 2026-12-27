@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useLocation, useNavigate, Link } from 'react-router-dom'
 import { Activity, HeartPulse, Lock, Mail, ShieldCheck } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
-import { getErrorMessage } from '../api/client'
+import { API_BASE_URL, getErrorMessage } from '../api/client'
 import { Alert, Spinner, inputClass } from '../components/ui'
 import { DEMO_ACCOUNTS, DEMO_PASSWORD } from '../lib/roles'
 
@@ -15,6 +15,8 @@ export default function Login() {
   const [password, setPassword] = useState(DEMO_PASSWORD)
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
+  const [wakingUp, setWakingUp] = useState(false)
+  const wakeTimer = useRef(null)
 
   const from = location.state?.from?.pathname || '/dashboard'
 
@@ -25,16 +27,37 @@ export default function Login() {
     }
   }, [loading, isAuthenticated, navigate, from])
 
+  // Gently warm the (possibly sleeping) Render instance while the user types, so
+  // the first real request isn't the one that pays the cold-start penalty. Uses a
+  // bare fetch (not the axios client) so it stays silent and never triggers auth
+  // redirects or error banners.
+  useEffect(() => {
+    const controller = new AbortController()
+    fetch(`${API_BASE_URL}/health`, { signal: controller.signal }).catch(() => {})
+    return () => controller.abort()
+  }, [])
+
+  // Never leave a dangling "waking up" timer behind if we unmount mid-request.
+  useEffect(() => () => clearTimeout(wakeTimer.current), [])
+
   async function handleSubmit(event) {
     event.preventDefault()
     setError('')
     setSubmitting(true)
+    setWakingUp(false)
+    // If the backend is cold, surface a calm notice only after a short grace period.
+    clearTimeout(wakeTimer.current)
+    wakeTimer.current = setTimeout(() => setWakingUp(true), 3000)
     try {
       await login(email.trim(), password)
       navigate(from, { replace: true })
     } catch (err) {
       setError(getErrorMessage(err))
     } finally {
+      // Success or an actual auth error both clear the notice immediately.
+      clearTimeout(wakeTimer.current)
+      wakeTimer.current = null
+      setWakingUp(false)
       setSubmitting(false)
     }
   }
@@ -160,6 +183,20 @@ export default function Login() {
               {submitting ? <Spinner className="h-4 w-4" /> : null}
               {submitting ? 'Signing in…' : 'Sign in'}
             </button>
+
+            {wakingUp ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs leading-relaxed text-slate-600"
+              >
+                <Spinner className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand-500" />
+                <span>
+                  Waking up the hospital server — this can take up to 30 seconds on the
+                  first visit...
+                </span>
+              </div>
+            ) : null}
           </form>
 
           <p className="mt-4 text-center text-sm text-slate-500">

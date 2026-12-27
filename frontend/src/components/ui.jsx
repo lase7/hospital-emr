@@ -46,9 +46,10 @@ export function StatusBadge({ status }) {
   )
 }
 
-export function Card({ children, className = '' }) {
+export function Card({ children, className = '', id }) {
   return (
     <div
+      id={id}
       className={`rounded-xl border border-slate-200 bg-white shadow-sm ${className}`}
     >
       {children}
