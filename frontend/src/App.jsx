@@ -5,6 +5,8 @@ import RoleGuard from './components/RoleGuard'
 import Layout from './components/Layout'
 import PatientPortalLayout from './components/PatientPortalLayout'
 import Login from './pages/Login'
+import ForgotPassword from './pages/ForgotPassword'
+import ResetPassword from './pages/ResetPassword'
 import Register from './pages/Register'
 import Dashboard from './pages/Dashboard'
 import ClinicalWorklist from './pages/ClinicalWorklist'
@@ -51,6 +53,9 @@ export default function App() {
       <AuthProvider>
         <Routes>
           <Route path="/login" element={<Login />} />
+          {/* Public password-reset flow (no session required). */}
+          <Route path="/forgot-password" element={<ForgotPassword />} />
+          <Route path="/reset-password" element={<ResetPassword />} />
           <Route path="/register" element={<Register />} />
 
           {/* Everything below requires a valid JWT. */}

@@ -16,6 +16,8 @@ export default function Login() {
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [wakingUp, setWakingUp] = useState(false)
+  // A success notice handed over by the reset-password screen, if any.
+  const [notice] = useState(location.state?.message || '')
   const wakeTimer = useRef(null)
 
   const from = location.state?.from?.pathname || '/dashboard'
@@ -135,6 +137,7 @@ export default function Login() {
           </p>
 
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+            {notice ? <Alert tone="green">{notice}</Alert> : null}
             {error ? <Alert tone="red">{error}</Alert> : null}
 
             <div className="space-y-1.5">
@@ -173,6 +176,15 @@ export default function Login() {
                   placeholder="••••••••"
                 />
               </div>
+            </div>
+
+            <div className="flex justify-end">
+              <Link
+                to="/forgot-password"
+                className="text-xs font-semibold text-brand-600 transition hover:text-brand-700"
+              >
+                Forgot password?
+              </Link>
             </div>
 
             <button

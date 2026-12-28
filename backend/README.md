@@ -60,6 +60,25 @@ patients self-register for portal access (auto-approved).
 * **Audited.** Self-registration and both decisions are written to the audit
   trail (`SELF_REGISTER_STAFF`, `APPROVE_STAFF_ACCOUNT`, `REJECT_STAFF_ACCOUNT`).
 
+### Onboarding status emails (`email_service.py`)
+
+Applicants are kept informed automatically via FastAPI `BackgroundTasks`, so the
+email is sent *after* the API response and can never slow down or break a
+request. Two messages are sent through [Resend](https://resend.com):
+
+* **On application** — a warm acknowledgement confirming the application is
+  under review (typically **24–48 hours**).
+* **On approval** — a welcome email naming the assigned role with a teal
+  **"Sign in to MGJ Hospital"** button linking to `{FRONTEND_URL}/login`.
+
+| Variable | Required | Description |
+| -------- | -------- | ----------- |
+| `RESEND_API_KEY` | No | Resend API key. When unset the service logs the email (subject + recipient) to the console instead of sending — so local dev and tests keep working |
+| `EMAIL_FROM` | No | Verified sender (default `MGJ Hospital <onboarding@resend.dev>`) |
+| `FRONTEND_URL` | No | Base URL for the sign-in link (default `https://hospital-emr-253v.vercel.app`) |
+
+Email failures are caught and logged as warnings, never raised.
+
 ## Tests
 
 ```powershell

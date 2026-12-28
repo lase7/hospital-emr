@@ -66,6 +66,23 @@ class TokenPayload(BaseModel):
     role: Optional[str] = None
 
 
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(..., description="Email address of the account to reset")
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(..., description="Signed password-reset token from the email")
+    new_password: str = Field(
+        ..., description="New plaintext password (min 8 chars, enforced by the router)"
+    )
+
+
+class MessageResponse(BaseModel):
+    """A simple human-readable status message (used by the reset flow)."""
+
+    message: str
+
+
 # --------------------------------------------------------------------------- #
 # Patient
 # --------------------------------------------------------------------------- #

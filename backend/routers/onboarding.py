@@ -19,7 +19,15 @@ Administrators (``super_admin`` / ``admin``) work the review queue:
 from datetime import datetime, timezone
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Query,
+    Request,
+    status,
+)
 from sqlalchemy.orm import Session
 
 import audit
@@ -32,6 +40,10 @@ from auth import (
     require_roles,
 )
 from database import get_db
+from email_service import (
+    send_onboarding_approved_email,
+    send_onboarding_received_email,
+)
 from models import Patient, StaffProfile, User
 
 router = APIRouter(prefix="/onboarding", tags=["onboarding"])
@@ -118,6 +130,7 @@ def _get_staff_application(db: Session, user_id: int) -> User:
 def register_staff(
     payload: schemas.StaffSignup,
     request: Request,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> schemas.OnboardingResult:
     """Apply for a staff account (requires administrator approval)."""
@@ -166,6 +179,12 @@ def register_staff(
     db.commit()
     db.refresh(user)
     db.refresh(profile)
+
+    # Acknowledge receipt of the application (sent after the response is
+    # returned; failures are logged and never break the request).
+    background_tasks.add_task(
+        send_onboarding_received_email, user.email, user.full_name
+    )
 
     audit.log_audit_event(
         db,
@@ -280,6 +299,7 @@ def list_requests(
 def approve_request(
     user_id: int,
     request: Request,
+    background_tasks: BackgroundTasks,
     payload: Optional[schemas.OnboardingDecision] = None,
     db: Session = Depends(get_db),
     current_user: User = Depends(_ADMIN),
@@ -294,6 +314,11 @@ def approve_request(
     profile.verified_at = _utcnow()
     db.commit()
     db.refresh(user)
+
+    # Welcome the newly approved member of staff with their sign-in link.
+    background_tasks.add_task(
+        send_onboarding_approved_email, user.email, user.full_name, user.role
+    )
 
     audit.log_audit_event(
         db,

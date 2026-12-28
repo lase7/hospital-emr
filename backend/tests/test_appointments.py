@@ -190,10 +190,12 @@ def test_cannot_cancel_completed_appointment(client, portal_setup, db_session):
 # --------------------------------------------------------------------------- #
 # Staff view
 # --------------------------------------------------------------------------- #
-def test_staff_can_list_appointments(client, portal_setup, auth_headers):
+def test_staff_can_list_appointments(client, portal_setup, auth_headers, doctor_user):
+    # A physician is scoped to their own bookings, so book with the doctor we
+    # then query as (``auth_headers`` logs in as ``doctor_user``).
     client.post(
         BOOK_PATH,
-        json=_payload(portal_setup["doctor"].id),
+        json=_payload(doctor_user.id),
         headers=portal_setup["headers_a"],
     )
 
@@ -204,10 +206,12 @@ def test_staff_can_list_appointments(client, portal_setup, auth_headers):
     assert all("patient_name" in a and "doctor_name" in a for a in data)
 
 
-def test_staff_can_filter_appointments_by_status(client, portal_setup, auth_headers):
+def test_staff_can_filter_appointments_by_status(
+    client, portal_setup, auth_headers, doctor_user
+):
     client.post(
         BOOK_PATH,
-        json=_payload(portal_setup["doctor"].id),
+        json=_payload(doctor_user.id),
         headers=portal_setup["headers_a"],
     )
 

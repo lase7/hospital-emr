@@ -22,6 +22,20 @@ SECRET_KEY = (
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("EMR_TOKEN_EXPIRE_MINUTES", "120"))
 
+# Password-reset tokens are short-lived, single-purpose JWTs. The distinct
+# ``purpose`` claim stops one from ever being replayed as a normal access token
+# (``decode_access_token`` rejects it outright).
+PASSWORD_RESET_PURPOSE = "password_reset"
+PASSWORD_RESET_EXPIRE_MINUTES = int(
+    os.getenv("EMR_PASSWORD_RESET_EXPIRE_MINUTES", "15")
+)
+PASSWORD_MIN_LENGTH = 8
+# One generic message so a caller can never tell whether an email is registered
+# (prevents account enumeration).
+FORGOT_PASSWORD_MESSAGE = (
+    "If an account exists for that email, a reset link has been sent."
+)
+
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/login")
 
 
@@ -106,15 +120,62 @@ def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -
 
 
 def decode_access_token(token: str) -> dict:
-    """Decode a JWT, raising 401 on any validation failure."""
+    """Decode a JWT, raising 401 on any validation failure.
+
+    A password-reset token (``purpose == "password_reset"``) is explicitly
+    rejected so it can never be swapped in for a normal bearer token.
+    """
     try:
-        return jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
     except jwt.PyJWTError:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Could not validate credentials",
             headers={"WWW-Authenticate": "Bearer"},
         )
+    if payload.get("purpose") == PASSWORD_RESET_PURPOSE:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return payload
+
+
+def create_password_reset_token(user_id: int) -> str:
+    """Mint a short-lived, single-purpose JWT used to reset one user's password.
+
+    The token carries ``purpose="password_reset"`` and ``sub=<user id>`` so it
+    is useless as a login credential (see :func:`decode_access_token`).
+    """
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": str(user_id),
+        "purpose": PASSWORD_RESET_PURPOSE,
+        "iat": now,
+        "exp": now + timedelta(minutes=PASSWORD_RESET_EXPIRE_MINUTES),
+    }
+    return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+
+
+def decode_password_reset_token(token: str) -> dict:
+    """Validate a password-reset JWT and return its claims.
+
+    Checks the signature and expiry (via :func:`jwt.decode`) plus the
+    ``purpose`` claim. Every failure raises a single generic ``400`` so the
+    client cannot distinguish a malformed token from an expired one.
+    """
+    invalid = HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="Invalid or expired reset link. Please request a new one.",
+    )
+    try:
+        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
+    except jwt.PyJWTError:
+        raise invalid
+    if payload.get("purpose") != PASSWORD_RESET_PURPOSE or not payload.get("sub"):
+        raise invalid
+    return payload
 
 
 # --------------------------------------------------------------------------- #
