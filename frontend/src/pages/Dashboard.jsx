@@ -120,8 +120,14 @@ function KpiCard({ icon: Icon, label, value, hint, tone = 'neutral', to, onClick
   )
   const base = `group flex items-center gap-4 rounded-xl border bg-white p-5 shadow-sm transition ${border}`
   if (to) {
+    // A router link may *also* carry an onClick (e.g. a scroll/analytics side
+    // effect); wire both so neither behaviour is silently dropped.
     return (
-      <Link to={to} className={`${base} hover:border-brand-300 hover:shadow`}>
+      <Link
+        to={to}
+        onClick={onClick}
+        className={`${base} cursor-pointer hover:border-brand-300 hover:shadow focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500/40`}
+      >
         {body}
       </Link>
     )
@@ -373,12 +379,12 @@ export default function Dashboard() {
 
   /**
    * Scrolls the "Clinical safety" panel into view and briefly flashes a rose
-   * ring so the eye lands right on it. When nothing is flagged the panel is
-   * empty, so we route the clinician to the full Clinical Worklist instead.
+   * ring so the eye lands right on it. If the panel is not rendered for the
+   * current view, fall back to the full Clinical Worklist.
    */
   function handleClinicalAlertsClick() {
     const target = document.getElementById('clinical-safety')
-    if (patientAlerts.length === 0 || !target) {
+    if (!target) {
       navigate('/worklist')
       return
     }

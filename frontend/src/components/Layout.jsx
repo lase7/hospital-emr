@@ -95,7 +95,7 @@ function UserMenu() {
       </button>
 
       {open ? (
-        <div className="animate-fade-in absolute right-0 mt-2 w-60 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg">
+        <div className="animate-fade-in absolute right-0 z-50 mt-2 w-60 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg">
           <div className="border-b border-slate-100 px-4 py-3">
             <p className="flex items-center gap-1.5 text-sm font-semibold text-slate-800">
               <UserRound className="h-3.5 w-3.5 text-slate-400" />
@@ -164,7 +164,7 @@ function LayoutShell() {
 
       {/* Mobile drawer */}
       {mobileOpen ? (
-        <div className="fixed inset-0 z-40 flex lg:hidden">
+        <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
             className="absolute inset-0 bg-slate-900/50"
             onClick={() => setMobileOpen(false)}
@@ -183,7 +183,7 @@ function LayoutShell() {
 
       {/* Main column */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-16 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 lg:px-6">
+        <header className="relative z-40 flex h-16 shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 lg:px-6">
           <div className="flex items-center gap-3">
             <button
               type="button"
