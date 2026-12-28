@@ -1854,10 +1854,15 @@ class AuditLogOut(BaseModel):
     """A single audit-trail row (staff view - includes the patient identity)."""
 
     id: int
-    actor_user_id: Optional[int] = None
+    # Spec-named fields (canonical).
+    actor_id: Optional[int] = None
     actor_name: Optional[str] = None
     actor_role: Optional[str] = None
     action: str
+    resource_type: Optional[str] = None
+    resource_id: Optional[str] = None
+    # Legacy aliases retained for existing clients / tests.
+    actor_user_id: Optional[int] = None
     target_type: Optional[str] = None
     target_id: Optional[str] = None
     patient_id: Optional[int] = None

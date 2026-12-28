@@ -31,7 +31,7 @@ import PortalProfile from './pages/PortalProfile'
 import StaffMessages from './pages/StaffMessages'
 import StaffAppointments from './pages/StaffAppointments'
 import StaffBilling from './pages/StaffBilling'
-import StaffAuditLog from './pages/StaffAuditLog'
+import AuditLogs from './pages/AuditLogs'
 import NotFound from './pages/NotFound'
 
 /** Send each role to its natural landing page. */
@@ -250,11 +250,12 @@ export default function App() {
                   </RoleGuard>
                 }
               />
+              {/* Security & Compliance: the clinical audit trail (super-admin only). */}
               <Route
-                path="/audit"
+                path="/audit-logs"
                 element={
                   <RoleGuard permission="viewAuditLog">
-                    <StaffAuditLog />
+                    <AuditLogs />
                   </RoleGuard>
                 }
               />

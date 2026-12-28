@@ -135,3 +135,26 @@ def _apply_light_migrations() -> None:
                     conn.execute(
                         text(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
                     )
+
+        # Clinical audit trail: the ``audit_logs`` columns were renamed to their
+        # spec names (``actor_id`` / ``resource_type`` / ``resource_id``) with the
+        # legacy names kept as ORM synonyms. Rename the physical columns on an
+        # already-created SQLite database so it keeps working without a reseed.
+        renames = {
+            "audit_logs": {
+                "actor_user_id": "actor_id",
+                "target_type": "resource_type",
+                "target_id": "resource_id",
+            },
+        }
+        for table, columns in renames.items():
+            existing = {
+                row[1] for row in conn.execute(text(f"PRAGMA table_info({table})"))
+            }
+            if not existing:
+                continue
+            for old, new in columns.items():
+                if old in existing and new not in existing:
+                    conn.execute(
+                        text(f"ALTER TABLE {table} RENAME COLUMN {old} TO {new}")
+                    )

@@ -1,9 +1,10 @@
 """Admin user-management routes (super admins only)."""
 from typing import List
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
+import audit
 import schemas
 from auth import ALL_ROLES, SUPER_ADMIN_ROLES, hash_password, require_roles
 from database import get_db
@@ -32,8 +33,9 @@ def list_users(
 @router.post("/", response_model=schemas.UserOut, status_code=status.HTTP_201_CREATED)
 def create_user(
     payload: schemas.UserCreate,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(_ADMIN),
+    current_user: User = Depends(_ADMIN),
 ):
     """Create a new user with the given role."""
     if db.query(User).filter(User.email == payload.email).first():
@@ -50,6 +52,16 @@ def create_user(
     db.add(user)
     db.commit()
     db.refresh(user)
+
+    audit.log_audit(
+        db,
+        current_user,
+        audit.USER_CREATED,
+        resource_type="user",
+        resource_id=user.id,
+        details={"email": user.email, "role": user.role},
+        request=request,
+    )
     return user
 
 
@@ -57,8 +69,9 @@ def create_user(
 def update_user(
     user_id: int,
     payload: schemas.UserUpdate,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(_ADMIN),
+    current_user: User = Depends(_ADMIN),
 ):
     """Update a user's profile, role, password or active status."""
     user = db.get(User, user_id)
@@ -74,6 +87,7 @@ def update_user(
                 status_code=status.HTTP_409_CONFLICT, detail="Email already registered"
             )
 
+    previous_role = user.role
     for field, value in updates.items():
         setattr(user, field, value)
 
@@ -82,12 +96,29 @@ def update_user(
 
     db.commit()
     db.refresh(user)
+
+    role_changed = "role" in updates and updates["role"] != previous_role
+    changed_fields = sorted(updates.keys()) + (["password"] if password else [])
+    audit.log_audit(
+        db,
+        current_user,
+        audit.ROLE_UPDATED if role_changed else audit.USER_UPDATED,
+        resource_type="user",
+        resource_id=user.id,
+        details={
+            "email": user.email,
+            "fields": changed_fields,
+            **({"previous_role": previous_role, "new_role": user.role} if role_changed else {}),
+        },
+        request=request,
+    )
     return user
 
 
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_user(
     user_id: int,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(_ADMIN),
 ):
@@ -99,6 +130,17 @@ def delete_user(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="You cannot delete your own account"
         )
+    removed_email, removed_role = user.email, user.role
     db.delete(user)
     db.commit()
+
+    audit.log_audit(
+        db,
+        current_user,
+        audit.USER_DELETED,
+        resource_type="user",
+        resource_id=user_id,
+        details={"email": removed_email, "role": removed_role},
+        request=request,
+    )
     return None

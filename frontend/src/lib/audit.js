@@ -20,6 +20,20 @@ export const AUDIT_ACTIONS = {
   SELF_REGISTER_STAFF: { label: 'Self-registered as staff', tone: 'amber' },
   APPROVE_STAFF_ACCOUNT: { label: 'Approved staff account', tone: 'green' },
   REJECT_STAFF_ACCOUNT: { label: 'Rejected staff application', tone: 'red' },
+  // Clinical audit trail (mutations).
+  USER_CREATED: { label: 'Created user', tone: 'blue' },
+  USER_APPROVED: { label: 'Approved user', tone: 'green' },
+  USER_UPDATED: { label: 'Updated user', tone: 'amber' },
+  ROLE_UPDATED: { label: 'Changed user role', tone: 'amber' },
+  USER_DELETED: { label: 'Deleted user', tone: 'red' },
+  PATIENT_CREATED: { label: 'Created patient chart', tone: 'green' },
+  PATIENT_UPDATED: { label: 'Updated patient chart', tone: 'amber' },
+  PATIENT_DELETED: { label: 'Deleted patient chart', tone: 'red' },
+  ENCOUNTER_CREATED: { label: 'Created encounter', tone: 'green' },
+  ENCOUNTER_UPDATED: { label: 'Updated encounter', tone: 'amber' },
+  INVOICE_CREATED: { label: 'Raised invoice', tone: 'blue' },
+  INVOICE_PAID: { label: 'Marked invoice paid', tone: 'green' },
+  PASSWORD_RESET: { label: 'Reset password', tone: 'red' },
 }
 
 /** All action codes, for populating filter dropdowns. */

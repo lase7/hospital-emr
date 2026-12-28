@@ -12,9 +12,10 @@ alias) may call ``PATCH /invoices/{id}/mark-paid``.
 """
 from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.orm import Session
 
+import audit
 import schemas
 from auth import BILLING_ROLES, BILLING_SETTLE_ROLES, require_roles
 from database import get_db
@@ -35,8 +36,9 @@ _SETTLE = require_roles(*BILLING_SETTLE_ROLES)
 )
 def create_invoice(
     payload: schemas.InvoiceCreate,
+    request: Request,
     db: Session = Depends(get_db),
-    _user: User = Depends(_BILLING),
+    current_user: User = Depends(_BILLING),
 ):
     """Create an **unpaid** invoice so the patient can pay it in their portal."""
     patient = db.get(Patient, payload.patient_id)
@@ -55,6 +57,21 @@ def create_invoice(
     db.add(invoice)
     db.commit()
     db.refresh(invoice)
+
+    audit.log_audit(
+        db,
+        current_user,
+        audit.INVOICE_CREATED,
+        resource_type="invoice",
+        resource_id=invoice.id,
+        patient_id=patient.id,
+        details={
+            "description": invoice.description,
+            "amount": float(invoice.amount),
+            "currency": invoice.currency,
+        },
+        request=request,
+    )
     return invoice
 
 
@@ -96,8 +113,9 @@ def list_invoices(
 )
 def mark_invoice_paid(
     invoice_id: int,
+    request: Request,
     db: Session = Depends(get_db),
-    _user: User = Depends(_SETTLE),
+    current_user: User = Depends(_SETTLE),
 ):
     """Settle an invoice paid in cash (or by bank transfer) at the desk."""
     invoice = db.get(Invoice, invoice_id)
@@ -115,4 +133,20 @@ def mark_invoice_paid(
     invoice.paid_at = utcnow()
     db.commit()
     db.refresh(invoice)
+
+    audit.log_audit(
+        db,
+        current_user,
+        audit.INVOICE_PAID,
+        resource_type="invoice",
+        resource_id=invoice.id,
+        patient_id=invoice.patient_id,
+        details={
+            "description": invoice.description,
+            "amount": float(invoice.amount),
+            "currency": invoice.currency,
+            "method": "cash/offline",
+        },
+        request=request,
+    )
     return invoice

@@ -52,8 +52,9 @@ export const PERMISSIONS = {
   manageUsers: ['super_admin', 'admin'],
   // Onboarding review queue: verify / reject self-registered staff applications.
   manageOnboarding: ['super_admin', 'admin'],
-  // Security & Compliance: the hospital-wide audit trail is super-admin only.
-  viewAuditLog: ['super_admin', 'admin'],
+  // Security & Compliance: the hospital-wide clinical audit trail is strictly
+  // super-admin (an administrator is refused, matching the backend guard).
+  viewAuditLog: ['super_admin'],
   // Staff billing desk: raise/read invoices, settle cash payments.
   viewBilling: ['super_admin', 'admin', 'doctor', 'nurse', 'pharmacist'],
   markInvoicePaid: ['super_admin', 'admin'],

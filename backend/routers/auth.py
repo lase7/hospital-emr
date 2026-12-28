@@ -1,8 +1,16 @@
 """Authentication & user registration routes."""
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
+from fastapi import (
+    APIRouter,
+    BackgroundTasks,
+    Depends,
+    HTTPException,
+    Request,
+    status,
+)
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 
+import audit
 import schemas
 from auth import (
     FORGOT_PASSWORD_MESSAGE,
@@ -112,6 +120,7 @@ def forgot_password(
 @router.post("/reset-password", response_model=schemas.MessageResponse)
 def reset_password(
     payload: schemas.ResetPasswordRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> schemas.MessageResponse:
     """Consume a reset token and set the user's new password."""
@@ -132,6 +141,17 @@ def reset_password(
 
     user.hashed_password = hash_password(payload.new_password)
     db.commit()
+
+    # Record the successful reset (never the password or the raw token).
+    audit.log_audit(
+        db,
+        user,
+        audit.PASSWORD_RESET,
+        resource_type="user",
+        resource_id=user.id,
+        details={"email": user.email, "method": "reset-link"},
+        request=request,
+    )
 
     return schemas.MessageResponse(
         message="Your password has been reset. You can now sign in."

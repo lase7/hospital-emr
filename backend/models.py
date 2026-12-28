@@ -1332,18 +1332,19 @@ class AuditLog(Base):
     __tablename__ = "audit_logs"
 
     id = Column(Integer, primary_key=True, index=True)
-    # Who performed the action (a user, almost always staff).
-    actor_user_id = Column(
+    # Who performed the action (a user, almost always staff). Nullable so a
+    # system / public event (e.g. a self-service sign-up) still has a home.
+    actor_id = Column(
         Integer, ForeignKey("users.id"), nullable=True, index=True
     )
     # Denormalised actor identity so the log survives account deletion / renaming.
     actor_name = Column(String, nullable=True)
     actor_role = Column(String, nullable=True, index=True)
-    # The action code (e.g. ``VIEW_PATIENT_CHART``, ``RELEASE_LAB_RESULT``).
+    # The action code (e.g. ``USER_APPROVED``, ``PATIENT_UPDATED``).
     action = Column(String, nullable=False, index=True)
-    # The affected resource, e.g. ``patient`` / ``lab_order`` / ``post``.
-    target_type = Column(String, nullable=True)
-    target_id = Column(String, nullable=True)
+    # The affected resource, e.g. ``user`` / ``patient`` / ``encounter``.
+    resource_type = Column(String, nullable=True)
+    resource_id = Column(String, nullable=True)
     # The chart the action touched (drives the patient "Who Accessed My Chart" view).
     patient_id = Column(
         Integer, ForeignKey("patients.id"), nullable=True, index=True
@@ -1353,7 +1354,14 @@ class AuditLog(Base):
     details = Column(JSON, nullable=True)
     created_at = Column(DateTime, default=utcnow, nullable=False, index=True)
 
-    actor = relationship("User", foreign_keys=[actor_user_id])
+    # Backwards-compatible aliases: the spec-named columns above are canonical,
+    # the original names are retained as ORM synonyms so existing callers and
+    # serialisers keep working unchanged.
+    actor_user_id = synonym("actor_id")
+    target_type = synonym("resource_type")
+    target_id = synonym("resource_id")
+
+    actor = relationship("User", foreign_keys=[actor_id])
     patient = relationship("Patient")
 
     def __repr__(self) -> str:  # pragma: no cover - debug helper

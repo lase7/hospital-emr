@@ -47,7 +47,7 @@ export const NAV_ITEMS = [
   { to: '/pharmacy', label: 'Pharmacy', icon: Pill, group: 'operations', permission: 'viewPharmacy' },
   { to: '/inventory', label: 'Inventory', icon: Package, group: 'operations', permission: 'viewInventory' },
   { to: '/billing', label: 'Billing', icon: Receipt, group: 'operations', permission: 'viewBilling' },
-  { to: '/audit', label: 'Audit Log', icon: ShieldCheck, group: 'operations', permission: 'viewAuditLog' },
+  { to: '/audit-logs', label: 'Audit Logs', icon: ShieldCheck, group: 'operations', permission: 'viewAuditLog' },
   { to: '/users', label: 'User Management', icon: UserCog, group: 'operations', permission: 'manageUsers' },
   { to: '/onboarding', label: 'Onboarding', icon: UserPlus, group: 'operations', permission: 'manageOnboarding' },
 ]

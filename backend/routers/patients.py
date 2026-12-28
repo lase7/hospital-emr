@@ -70,8 +70,9 @@ def search_patients(
 @router.post("/", response_model=schemas.PatientOut, status_code=status.HTTP_201_CREATED)
 def create_patient(
     payload: schemas.PatientCreate,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(_CREATE),
+    current_user: User = Depends(_CREATE),
 ):
     """Create a new patient."""
     if db.query(Patient).filter(Patient.mrn == payload.mrn).first():
@@ -84,6 +85,17 @@ def create_patient(
     db.add(patient)
     db.commit()
     db.refresh(patient)
+
+    audit.log_audit(
+        db,
+        current_user,
+        audit.PATIENT_CREATED,
+        resource_type="patient",
+        resource_id=patient.id,
+        patient_id=patient.id,
+        details={"mrn": patient.mrn, "name": f"{patient.first_name} {patient.last_name}"},
+        request=request,
+    )
     return patient
 
 
@@ -139,8 +151,9 @@ def export_patient_fhir(
 def update_patient(
     patient_id: int,
     payload: schemas.PatientUpdate,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(_MANAGE),
+    current_user: User = Depends(_MANAGE),
 ):
     """Partially update a patient."""
     patient = db.get(Patient, patient_id)
@@ -161,19 +174,42 @@ def update_patient(
 
     db.commit()
     db.refresh(patient)
+
+    audit.log_audit(
+        db,
+        current_user,
+        audit.PATIENT_UPDATED,
+        resource_type="patient",
+        resource_id=patient.id,
+        patient_id=patient.id,
+        details={"mrn": patient.mrn, "fields": sorted(updates.keys())},
+        request=request,
+    )
     return patient
 
 
 @router.delete("/{patient_id}", status_code=status.HTTP_204_NO_CONTENT)
 def delete_patient(
     patient_id: int,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(_MANAGE),
+    current_user: User = Depends(_MANAGE),
 ):
     """Delete a patient (and their encounters/vitals/prescriptions)."""
     patient = db.get(Patient, patient_id)
     if patient is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Patient not found")
+    mrn = patient.mrn
     db.delete(patient)
     db.commit()
+
+    audit.log_audit(
+        db,
+        current_user,
+        audit.PATIENT_DELETED,
+        resource_type="patient",
+        resource_id=patient_id,
+        details={"mrn": mrn},
+        request=request,
+    )
     return None

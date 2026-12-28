@@ -1,8 +1,9 @@
 """Audit-trail helpers for the Hospital EMR.
 
-A single ``log_audit_event`` call records one sensitive action (viewing a chart,
-releasing a lab result, toggling clinical confidentiality, moderating community
-content, exporting an FHIR bundle) as an immutable :class:`~models.AuditLog`
+A single ``log_audit`` call records one sensitive action -- a chart view, a lab
+release, a confidentiality toggle, a moderation decision, an FHIR export, or a
+clinical mutation (creating/updating a user, patient chart, encounter or
+invoice, or resetting a password) -- as an immutable :class:`~models.AuditLog`
 row. Logging must never break the primary request, so every failure is swallowed
 and rolled back in isolation.
 
@@ -44,6 +45,21 @@ QUARANTINE_INVENTORY_BATCH = "QUARANTINE_INVENTORY_BATCH"
 SELF_REGISTER_STAFF = "SELF_REGISTER_STAFF"
 APPROVE_STAFF_ACCOUNT = "APPROVE_STAFF_ACCOUNT"
 REJECT_STAFF_ACCOUNT = "REJECT_STAFF_ACCOUNT"
+# Clinical audit trail (mutations): the change-tracking actions recorded by the
+# admin/users, patients, encounters, invoices and auth routers.
+USER_CREATED = "USER_CREATED"
+USER_APPROVED = "USER_APPROVED"
+USER_UPDATED = "USER_UPDATED"
+ROLE_UPDATED = "ROLE_UPDATED"
+USER_DELETED = "USER_DELETED"
+PATIENT_CREATED = "PATIENT_CREATED"
+PATIENT_UPDATED = "PATIENT_UPDATED"
+PATIENT_DELETED = "PATIENT_DELETED"
+ENCOUNTER_CREATED = "ENCOUNTER_CREATED"
+ENCOUNTER_UPDATED = "ENCOUNTER_UPDATED"
+INVOICE_CREATED = "INVOICE_CREATED"
+INVOICE_PAID = "INVOICE_PAID"
+PASSWORD_RESET = "PASSWORD_RESET"
 
 ALL_ACTIONS = (
     VIEW_PATIENT_CHART,
@@ -64,6 +80,19 @@ ALL_ACTIONS = (
     SELF_REGISTER_STAFF,
     APPROVE_STAFF_ACCOUNT,
     REJECT_STAFF_ACCOUNT,
+    USER_CREATED,
+    USER_APPROVED,
+    USER_UPDATED,
+    ROLE_UPDATED,
+    USER_DELETED,
+    PATIENT_CREATED,
+    PATIENT_UPDATED,
+    PATIENT_DELETED,
+    ENCOUNTER_CREATED,
+    ENCOUNTER_UPDATED,
+    INVOICE_CREATED,
+    INVOICE_PAID,
+    PASSWORD_RESET,
 )
 
 
@@ -80,6 +109,65 @@ def client_ip(request: Optional[Request]) -> Optional[str]:
     return None
 
 
+def _normalise_details(details: Optional[Any]) -> Optional[dict]:
+    """Coerce the ``details`` argument into the JSON dict the column stores.
+
+    A short human-readable string (the most common shape for a mutation summary)
+    is wrapped as ``{"summary": ...}`` so the column stays structured and never
+    leaks a password or raw token.
+    """
+    if details is None:
+        return None
+    if isinstance(details, str):
+        return {"summary": details}
+    return details
+
+
+def log_audit(
+    db: Session,
+    actor: Optional[User],
+    action: str,
+    resource_type: Optional[str] = None,
+    resource_id: Optional[Any] = None,
+    details: Optional[Any] = None,
+    request: Optional[Request] = None,
+    *,
+    patient_id: Optional[int] = None,
+) -> Optional[AuditLog]:
+    """Persist one clinical audit entry and return it (or ``None`` on failure).
+
+    The single entry point for the change-tracking trail: ``actor`` is the user
+    who performed the action (``None`` for a system / public event such as a
+    self-service sign-up), ``action`` is a stable code from this module,
+    ``resource_type`` / ``resource_id`` identify what changed and ``details`` is
+    a brief human-readable summary of the change.
+
+    ``db`` is the request-scoped session; the helper commits its own row so a
+    caller that raises later (e.g. a 404) still leaves a trail. Every failure is
+    swallowed (and rolled back in isolation) so auditing can never break a
+    clinical API request.
+    """
+    try:
+        entry = AuditLog(
+            actor_id=getattr(actor, "id", None),
+            actor_name=getattr(actor, "full_name", None),
+            actor_role=getattr(actor, "role", None),
+            action=action,
+            resource_type=resource_type,
+            resource_id=None if resource_id is None else str(resource_id),
+            patient_id=patient_id,
+            ip_address=client_ip(request),
+            details=_normalise_details(details),
+        )
+        db.add(entry)
+        db.commit()
+        db.refresh(entry)
+        return entry
+    except Exception:  # pragma: no cover - auditing must never break a request
+        db.rollback()
+        return None
+
+
 def log_audit_event(
     db: Session,
     user: Optional[User],
@@ -91,28 +179,19 @@ def log_audit_event(
     request: Optional[Request] = None,
     details: Optional[dict] = None,
 ) -> Optional[AuditLog]:
-    """Persist one audit entry and return it (or ``None`` if logging failed).
+    """Backwards-compatible alias for :func:`log_audit`.
 
-    ``db`` is the request-scoped session; the helper commits its own row so a
-    caller that raises later (e.g. a 404) still leaves an audit trail when it has
-    already performed the sensitive read/action.
+    Kept so the existing callers that still use the ``target_type`` /
+    ``target_id`` keyword names keep working; new code should call
+    :func:`log_audit` directly.
     """
-    try:
-        entry = AuditLog(
-            actor_user_id=getattr(user, "id", None),
-            actor_name=getattr(user, "full_name", None),
-            actor_role=getattr(user, "role", None),
-            action=action,
-            target_type=target_type,
-            target_id=None if target_id is None else str(target_id),
-            patient_id=patient_id,
-            ip_address=client_ip(request),
-            details=details,
-        )
-        db.add(entry)
-        db.commit()
-        db.refresh(entry)
-        return entry
-    except Exception:  # pragma: no cover - auditing must never break a request
-        db.rollback()
-        return None
+    return log_audit(
+        db,
+        user,
+        action,
+        resource_type=target_type,
+        resource_id=target_id,
+        details=details,
+        request=request,
+        patient_id=patient_id,
+    )

@@ -53,6 +53,7 @@ def list_encounters(
 @router.post("/", response_model=schemas.EncounterOut, status_code=status.HTTP_201_CREATED)
 def create_encounter(
     payload: schemas.EncounterCreate,
+    request: Request,
     db: Session = Depends(get_db),
     current_user: User = Depends(_CLINICAL),
 ):
@@ -78,6 +79,20 @@ def create_encounter(
     db.add(encounter)
     db.commit()
     db.refresh(encounter)
+
+    audit.log_audit(
+        db,
+        current_user,
+        audit.ENCOUNTER_CREATED,
+        resource_type="encounter",
+        resource_id=encounter.id,
+        patient_id=encounter.patient_id,
+        details={
+            "chief_complaint": encounter.chief_complaint,
+            "status": encounter.status,
+        },
+        request=request,
+    )
     return encounter
 
 
@@ -140,19 +155,32 @@ def toggle_encounter_confidentiality(
 def update_encounter(
     encounter_id: int,
     payload: schemas.EncounterUpdate,
+    request: Request,
     db: Session = Depends(get_db),
-    _: User = Depends(_CLINICAL),
+    current_user: User = Depends(_CLINICAL),
 ):
     """Partially update an encounter (e.g. close it by setting status)."""
     encounter = db.get(Encounter, encounter_id)
     if encounter is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Encounter not found")
 
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    for field, value in updates.items():
         setattr(encounter, field, value)
 
     db.commit()
     db.refresh(encounter)
+
+    audit.log_audit(
+        db,
+        current_user,
+        audit.ENCOUNTER_UPDATED,
+        resource_type="encounter",
+        resource_id=encounter.id,
+        patient_id=encounter.patient_id,
+        details={"fields": sorted(updates.keys()), "status": encounter.status},
+        request=request,
+    )
     return encounter
 
 
