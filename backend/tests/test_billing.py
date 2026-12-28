@@ -4,6 +4,10 @@ Covers: auth/role gates, self-scoped invoice listing, ownership isolation,
 payment initiation (with the no-key mock fallback), polling, the mock checkout
 flow, and webhook signature + amount/currency validation.
 """
+import base64
+import hashlib
+import hmac
+import json
 from datetime import datetime
 
 import pytest
@@ -22,6 +26,8 @@ def _clear_flw_env(monkeypatch):
     """Run every billing test in mock mode unless it opts into a key/hash."""
     monkeypatch.delenv("FLW_SECRET_KEY", raising=False)
     monkeypatch.delenv("FLW_WEBHOOK_HASH", raising=False)
+    monkeypatch.delenv("FLW_SECRET_HASH", raising=False)
+    monkeypatch.delenv("ENV", raising=False)
 
 
 def _make_invoice(
@@ -75,6 +81,34 @@ def _webhook_payload(tx_ref, *, amount, currency="NGN", status="successful", tx_
             "currency": currency,
         },
     }
+
+
+def _webhook_payload_v4(tx_ref, *, amount, currency="NGN", status="succeeded", tx_id=98765):
+    """A Flutterwave **v4** payload: ``type`` + ``status="succeeded"``."""
+    return {
+        "type": "charge.completed",
+        "data": {
+            "id": tx_id,
+            "tx_ref": tx_ref,
+            "status": status,
+            "amount": amount,
+            "currency": currency,
+        },
+    }
+
+
+def _v4_signature(secret: str, raw_body: bytes) -> str:
+    """The v4 signature: base64(HMAC-SHA256(secret, raw_body))."""
+    digest = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).digest()
+    return base64.b64encode(digest).decode("utf-8")
+
+
+def _post_raw(client, path, payload, headers=None):
+    """POST the *exact* JSON bytes so a v4 signature can be precomputed."""
+    raw = json.dumps(payload).encode("utf-8")
+    merged = {"content-type": "application/json"}
+    merged.update(headers or {})
+    return client.post(path, content=raw, headers=merged)
 
 
 # --------------------------------------------------------------------------- #
@@ -369,3 +403,181 @@ def test_amount_matches_tolerance():
     assert billing.amount_matches(1000.0, "1000.00") is True
     assert billing.amount_matches(1000.0, 1000.02) is False
     assert billing.amount_matches(1000.0, None) is False
+
+
+# --------------------------------------------------------------------------- #
+# Webhook hardening: v4 signature, idempotency, audit trail
+# --------------------------------------------------------------------------- #
+def test_verify_flutterwave_signature_v4_and_v3(monkeypatch):
+    monkeypatch.setenv("FLW_SECRET_HASH", "s3cr3t")
+    body = b'{"hello":"world"}'
+
+    good = billing.expected_v4_signature(body, "s3cr3t")
+    assert billing.verify_flutterwave_signature(body, signature_header=good) is True
+    assert billing.verify_flutterwave_signature(body, signature_header="nope") is False
+
+    # v3 fallback: the shared secret echoed verbatim.
+    assert billing.verify_flutterwave_signature(body, verif_hash_header="s3cr3t") is True
+    assert billing.verify_flutterwave_signature(body, verif_hash_header="bad") is False
+
+    # Neither header present -> rejected.
+    assert billing.verify_flutterwave_signature(body) is False
+
+
+def test_v4_signature_is_body_sensitive(monkeypatch):
+    monkeypatch.setenv("FLW_SECRET_HASH", "s3cr3t")
+    signature = billing.expected_v4_signature(b'{"a":1}', "s3cr3t")
+    # A tampered body must not verify against the original signature.
+    assert billing.verify_flutterwave_signature(b'{"a":2}', signature_header=signature) is False
+
+
+def test_verify_flutterwave_signature_requires_secret_in_production(monkeypatch):
+    monkeypatch.delenv("FLW_SECRET_HASH", raising=False)
+    monkeypatch.delenv("FLW_WEBHOOK_HASH", raising=False)
+
+    monkeypatch.setenv("ENV", "production")
+    assert billing.verify_flutterwave_signature(b"{}") is False
+
+    monkeypatch.setenv("ENV", "development")
+    assert billing.verify_flutterwave_signature(b"{}") is True
+
+
+def test_webhook_accepts_v4_signature(client, db_session, portal_setup, monkeypatch):
+    monkeypatch.setenv("FLW_SECRET_HASH", "v4-secret")
+    invoice = _make_invoice(db_session, portal_setup["patient_a"], amount=15000.0)
+    _make_payment(db_session, invoice, tx_ref="EMR-V4-OK")
+
+    payload = _webhook_payload_v4("EMR-V4-OK", amount=15000.0)
+    raw = json.dumps(payload).encode("utf-8")
+    res = client.post(
+        "/payments/flutterwave/webhook",
+        content=raw,
+        headers={
+            "content-type": "application/json",
+            "flutterwave-signature": _v4_signature("v4-secret", raw),
+        },
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["status"] == "success"
+
+    db_session.refresh(invoice)
+    assert invoice.status == "paid"
+
+
+def test_webhook_rejects_bad_v4_signature(client, db_session, portal_setup, monkeypatch):
+    monkeypatch.setenv("FLW_SECRET_HASH", "v4-secret")
+    invoice = _make_invoice(db_session, portal_setup["patient_a"], amount=15000.0)
+    _make_payment(db_session, invoice, tx_ref="EMR-V4-BAD")
+
+    res = _post_raw(
+        client,
+        "/payments/flutterwave/webhook",
+        _webhook_payload_v4("EMR-V4-BAD", amount=15000.0),
+        headers={"flutterwave-signature": "not-the-signature"},
+    )
+    assert res.status_code == 401
+    db_session.refresh(invoice)
+    assert invoice.status == "unpaid"
+
+
+def test_webhook_rejects_when_both_headers_missing(client, db_session, portal_setup, monkeypatch):
+    monkeypatch.setenv("FLW_SECRET_HASH", "v4-secret")
+    invoice = _make_invoice(db_session, portal_setup["patient_a"], amount=15000.0)
+    _make_payment(db_session, invoice, tx_ref="EMR-NO-HEADERS")
+
+    res = client.post(
+        "/payments/flutterwave/webhook",
+        json=_webhook_payload("EMR-NO-HEADERS", amount=15000.0),
+    )
+    assert res.status_code == 401
+    db_session.refresh(invoice)
+    assert invoice.status == "unpaid"
+
+
+def test_webhook_rejected_in_production_without_secret(client, db_session, portal_setup, monkeypatch):
+    monkeypatch.delenv("FLW_SECRET_HASH", raising=False)
+    monkeypatch.delenv("FLW_WEBHOOK_HASH", raising=False)
+    monkeypatch.setenv("ENV", "production")
+
+    invoice = _make_invoice(db_session, portal_setup["patient_a"], amount=15000.0)
+    _make_payment(db_session, invoice, tx_ref="EMR-PROD")
+
+    res = client.post(
+        "/payments/flutterwave/webhook",
+        json=_webhook_payload("EMR-PROD", amount=15000.0),
+    )
+    assert res.status_code == 401
+    db_session.refresh(invoice)
+    assert invoice.status == "unpaid"
+
+
+def test_webhook_is_idempotent_for_an_already_paid_invoice(
+    client, db_session, portal_setup, monkeypatch
+):
+    monkeypatch.setenv("FLW_SECRET_HASH", "v4-secret")
+    invoice = _make_invoice(
+        db_session, portal_setup["patient_a"], amount=15000.0, status="paid", paid=True
+    )
+    _make_payment(db_session, invoice, tx_ref="EMR-IDEMPOTENT")
+
+    res = client.post(
+        "/payments/flutterwave/webhook",
+        json=_webhook_payload("EMR-IDEMPOTENT", amount=15000.0),
+        headers={"verif-hash": "v4-secret"},
+    )
+    assert res.status_code == 200, res.text
+    assert res.json()["status"] == "success"
+    # The duplicate delivery must not write a second audit entry.
+    assert (
+        db_session.query(models.AuditLog)
+        .filter(models.AuditLog.action == "INVOICE_PAID")
+        .count()
+        == 0
+    )
+
+
+def test_webhook_writes_audit_entry(client, db_session, portal_setup, monkeypatch):
+    monkeypatch.setenv("FLW_SECRET_HASH", "v4-secret")
+    invoice = _make_invoice(db_session, portal_setup["patient_a"], amount=12000.0)
+    _make_payment(db_session, invoice, tx_ref="EMR-AUDIT")
+
+    res = client.post(
+        "/payments/flutterwave/webhook",
+        json=_webhook_payload("EMR-AUDIT", amount=12000.0),
+        headers={"verif-hash": "v4-secret"},
+    )
+    assert res.status_code == 200, res.text
+
+    entry = (
+        db_session.query(models.AuditLog)
+        .filter(models.AuditLog.action == "INVOICE_PAID")
+        .one()
+    )
+    assert entry.actor_name == "Flutterwave Webhook"
+    assert entry.actor_id is None
+    assert entry.resource_type == "invoice"
+    assert entry.resource_id == str(invoice.id)
+    assert entry.patient_id == invoice.patient_id
+
+
+def test_webhook_alias_route_settles_invoice(client, db_session, portal_setup):
+    invoice = _make_invoice(db_session, portal_setup["patient_a"], amount=8000.0)
+    _make_payment(db_session, invoice, tx_ref="EMR-ALIAS")
+
+    res = client.post(
+        "/webhooks/flutterwave",
+        json=_webhook_payload("EMR-ALIAS", amount=8000.0),
+    )
+    assert res.status_code == 200, res.text
+    db_session.refresh(invoice)
+    assert invoice.status == "paid"
+
+
+def test_webhook_rejects_non_json_body(client, portal_setup, monkeypatch):
+    monkeypatch.setenv("FLW_SECRET_HASH", "v4-secret")
+    res = client.post(
+        "/payments/flutterwave/webhook",
+        content=b"not-json",
+        headers={"content-type": "application/json", "verif-hash": "v4-secret"},
+    )
+    assert res.status_code == 400

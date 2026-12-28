@@ -119,4 +119,6 @@ app.include_router(circles.staff_router)
 app.include_router(appointments.router)
 app.include_router(invoices.router)
 app.include_router(payments.router)
+# Gateway webhook alias at /webhooks/flutterwave (see routers/payments.py).
+app.include_router(payments.webhook_router)
 app.include_router(audit.router)

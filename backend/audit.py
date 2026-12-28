@@ -133,14 +133,19 @@ def log_audit(
     request: Optional[Request] = None,
     *,
     patient_id: Optional[int] = None,
+    actor_name: Optional[str] = None,
 ) -> Optional[AuditLog]:
     """Persist one clinical audit entry and return it (or ``None`` on failure).
 
     The single entry point for the change-tracking trail: ``actor`` is the user
     who performed the action (``None`` for a system / public event such as a
-    self-service sign-up), ``action`` is a stable code from this module,
-    ``resource_type`` / ``resource_id`` identify what changed and ``details`` is
-    a brief human-readable summary of the change.
+    self-service sign-up or a gateway webhook), ``action`` is a stable code from
+    this module, ``resource_type`` / ``resource_id`` identify what changed and
+    ``details`` is a brief human-readable summary of the change.
+
+    ``actor_name`` overrides the name denormalised from ``actor`` — used for
+    non-user actors such as ``"Flutterwave Webhook"`` where there is no
+    :class:`~models.User` to read a name from.
 
     ``db`` is the request-scoped session; the helper commits its own row so a
     caller that raises later (e.g. a 404) still leaves a trail. Every failure is
@@ -150,7 +155,7 @@ def log_audit(
     try:
         entry = AuditLog(
             actor_id=getattr(actor, "id", None),
-            actor_name=getattr(actor, "full_name", None),
+            actor_name=actor_name or getattr(actor, "full_name", None),
             actor_role=getattr(actor, "role", None),
             action=action,
             resource_type=resource_type,

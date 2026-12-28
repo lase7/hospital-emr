@@ -96,7 +96,8 @@ Flutterwave *Standard* checkout. Relevant endpoints:
 | `GET`  | `/portal/invoices` | List the signed-in patient's own invoices |
 | `POST` | `/portal/invoices/{id}/pay` | Start a checkout, returns `checkout_url` + `tx_ref` |
 | `GET`  | `/portal/payments/{tx_ref}` | Poll a payment's status (settles on success) |
-| `POST` | `/payments/flutterwave/webhook` | Gateway callback (verifies `verif-hash`, amount & currency) |
+| `POST` | `/payments/flutterwave/webhook` | Gateway callback (v3 + v4 signature, amount & currency, idempotent) |
+| `POST` | `/webhooks/flutterwave` | Alias of the webhook above |
 | `GET`  | `/payments/mock-checkout/{tx_ref}` | Local-only simulated checkout (disabled when live) |
 
 All patient-facing endpoints are strictly self-scoped: a patient can only ever
@@ -126,7 +127,8 @@ Environment variables are read from the process environment (see
 | -------- | -------- | ----------- |
 | `FLW_SECRET_KEY` | For live payments | Flutterwave secret key (`FLWSECK-...`) |
 | `FLW_PUBLIC_KEY` | No | Public key (`FLWPUBK-...`), for inline checkout |
-| `FLW_WEBHOOK_HASH` | Yes in production | Secret hash used to verify webhook `verif-hash` |
+| `FLW_SECRET_HASH` | Yes in production | Shared secret used to verify webhook signatures (v4 `flutterwave-signature` + v3 `verif-hash`). The legacy `FLW_WEBHOOK_HASH` name also works |
+| `ENV` | No | Set to `production` to reject unsigned webhooks when no secret hash is configured |
 | `FLW_BASE_URL` | No | API base (default `https://api.flutterwave.com/v3`) |
 | `FLW_BACKEND_URL` | No | Public base URL of this API (for the mock link) |
 | `FLW_REDIRECT_URL` | No | Where the browser returns after payment |
@@ -137,11 +139,17 @@ returns a `checkout_url` pointing at the local
 payment and redirects back to the portal. This lets the entire flow run in
 local development and tests without real credentials.
 
-**Webhook security.** When `FLW_WEBHOOK_HASH` is configured the `verif-hash`
-header must match (constant-time comparison). Without a hash, unsigned webhooks
-are only accepted when no secret key is configured (pure dev mode); if a secret
-key *is* present they are rejected. Incoming amounts and currencies are always
-validated against the recorded payment before settling an invoice.
+**Webhook security.** The raw request body is read *before* JSON parsing so the
+signature is computed over the exact bytes Flutterwave signed. With
+`FLW_SECRET_HASH` configured, the v4 `flutterwave-signature` header
+(`base64(HMAC-SHA256(secret, raw_body))`) is checked first, then the v3
+`verif-hash` header, both with `hmac.compare_digest`; a request matching neither
+is rejected with `401`. Without a hash, unsigned webhooks are logged and accepted
+only when `ENV != "production"` (they are always rejected in production).
+Incoming amounts and currencies are validated against the recorded payment
+before settling, settlement is **idempotent** (an already-paid invoice is acked
+with `200` and never double-processed) and every settlement writes an
+`INVOICE_PAID` audit entry with `actor_name="Flutterwave Webhook"`.
 
 ## Daily Mood & Spirit Check-In (Patient Community Platform, Stage 3)
 
