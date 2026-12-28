@@ -86,6 +86,47 @@ cd backend
 .\.venv\Scripts\python.exe -m pytest -q
 ```
 
+## Security & hardening
+
+The API applies a defensive perimeter by default; the only switch is `ENV`.
+
+* **Fail-closed signing key.** In production (`ENV=production`) the process
+  refuses to start unless `SECRET_KEY` is set to a strong value (>= 32 chars and
+  not a well-known placeholder). In development it falls back to a documented
+  dev-only default so local runs and the test suite keep working.
+* **Short-lived tokens.** Access tokens are capped at **8 hours**
+  (`MAX_ACCESS_TOKEN_EXPIRE_MINUTES`); a larger `EMR_TOKEN_EXPIRE_MINUTES` is
+  clamped down rather than honoured.
+* **Single-use password resets.** Reset links carry a `pwfp` fingerprint of the
+  user's current password hash, so a link stops working the moment the password
+  changes (a replay returns `400`). Reset passwords must be >= 10 characters.
+* **Rate limiting.** `slowapi` throttles the public auth surface per client IP
+  (Render/Cloudflare-aware): `10/min` on `/auth/login`, `5/min` on
+  `/auth/register`, `/auth/forgot-password` and `/auth/reset-password`. A
+  throttled request gets `429` with a `Retry-After` header. `/health` and the
+  Flutterwave webhook are exempt.
+* **Failed logins are audited** (`LOGIN_FAILED`) with the attempted email and
+  source IP — never the password.
+* **Security headers** (`X-Content-Type-Options`, `X-Frame-Options`,
+  `Referrer-Policy`, `Permissions-Policy`, and `Strict-Transport-Security` in
+  production) are added to every response.
+* **Docs are disabled in production** (`/docs`, `/redoc`, `/openapi.json`).
+* **CORS** is an explicit allow-list built from `FRONTEND_URL` /
+  `ALLOWED_ORIGINS` (legacy `CORS_ORIGINS` still works); the Vite dev origin is
+  only allowed outside production and `*` is never used.
+* **Unhandled errors** are logged server-side with their traceback and returned
+  as an opaque `{"detail": "Internal server error"}`.
+* **`/health`** answers both `GET` and `HEAD` (for Render / UptimeRobot).
+
+| Variable | Required | Description |
+| -------- | -------- | ----------- |
+| `SECRET_KEY` | Yes in production | JWT signing key (>= 32 chars). Legacy alias `EMR_SECRET_KEY` |
+| `ENV` | No | `production` enables the fail-closed posture (docs off, HSTS, strict CORS) |
+| `FRONTEND_URL` | No | Primary allowed browser origin |
+| `ALLOWED_ORIGINS` | No | Extra comma-separated allowed origins (`CORS_ORIGINS` also accepted) |
+| `EMR_TOKEN_EXPIRE_MINUTES` | No | Access-token lifetime (default 120, clamped to 480) |
+| `EMR_PASSWORD_RESET_EXPIRE_MINUTES` | No | Reset-link lifetime (default 15) |
+
 ## Billing & Flutterwave payments (Phase 4)
 
 Patients can view their invoices and settle outstanding balances through

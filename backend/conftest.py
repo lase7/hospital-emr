@@ -19,6 +19,7 @@ import models  # noqa: E402
 from auth import hash_password  # noqa: E402
 from database import Base, get_db  # noqa: E402
 from main import app  # noqa: E402
+from rate_limit import limiter  # noqa: E402
 
 DOCTOR_EMAIL = "doctor@hospital.local"
 DOCTOR_PASSWORD = "password123"
@@ -43,6 +44,20 @@ _ROLE_EMAIL = {
     "storekeeper": "storekeeper@test.local",
     "patient": "patient@test.local",
 }
+
+
+@pytest.fixture(autouse=True)
+def _reset_rate_limiter():
+    """Clear the slowapi in-memory counters before every test.
+
+    The limiter (and its storage) is process-global while ``TestClient`` shares
+    one client IP, so without this reset the cumulative login calls of the whole
+    suite would trip the per-IP limits and break unrelated tests. Tests that
+    specifically exercise throttling still see a clean window.
+    """
+    limiter.reset()
+    yield
+    limiter.reset()
 
 
 @pytest.fixture()

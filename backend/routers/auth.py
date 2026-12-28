@@ -1,10 +1,13 @@
 """Authentication & user registration routes."""
+import hmac
+
 from fastapi import (
     APIRouter,
     BackgroundTasks,
     Depends,
     HTTPException,
     Request,
+    Response,
     status,
 )
 from fastapi.security import OAuth2PasswordRequestForm
@@ -20,17 +23,25 @@ from auth import (
     decode_password_reset_token,
     get_current_user,
     hash_password,
+    password_fingerprint,
     verify_password,
 )
 from database import get_db
 from email_service import _frontend_url, send_password_reset_email
 from models import User
+from rate_limit import limiter
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
 
 @router.post("/register", response_model=schemas.UserOut, status_code=status.HTTP_201_CREATED)
-def register(payload: schemas.UserCreate, db: Session = Depends(get_db)) -> User:
+@limiter.limit("5/minute")
+def register(
+    payload: schemas.UserCreate,
+    request: Request,
+    response: Response,
+    db: Session = Depends(get_db),
+) -> User:
     """Register a new user (bootstrap-friendly for Phase 1)."""
     existing = db.query(User).filter(User.email == payload.email).first()
     if existing:
@@ -52,13 +63,27 @@ def register(payload: schemas.UserCreate, db: Session = Depends(get_db)) -> User
 
 
 @router.post("/login", response_model=schemas.Token)
+@limiter.limit("10/minute")
 def login(
+    request: Request,
+    response: Response,
     form_data: OAuth2PasswordRequestForm = Depends(),
     db: Session = Depends(get_db),
 ) -> schemas.Token:
     """Exchange email + password for a JWT access token."""
     user = db.query(User).filter(User.email == form_data.username).first()
     if user is None or not verify_password(form_data.password, user.hashed_password):
+        # Record the failed attempt (email + source IP, never the password) so
+        # repeated guessing is visible in the audit trail.
+        audit.log_audit(
+            db,
+            user,
+            audit.LOGIN_FAILED,
+            resource_type="user",
+            resource_id=user.id if user is not None else None,
+            details={"email": form_data.username, "reason": "invalid_credentials"},
+            request=request,
+        )
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect email or password",
@@ -93,8 +118,11 @@ def read_current_user(current_user: User = Depends(get_current_user)) -> User:
 # Password reset (public, unauthenticated)
 # --------------------------------------------------------------------------- #
 @router.post("/forgot-password", response_model=schemas.MessageResponse)
+@limiter.limit("5/minute")
 def forgot_password(
     payload: schemas.ForgotPasswordRequest,
+    request: Request,
+    response: Response,
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
 ) -> schemas.MessageResponse:
@@ -107,7 +135,8 @@ def forgot_password(
     user = db.query(User).filter(User.email == email).first()
 
     if user is not None:
-        token = create_password_reset_token(user.id)
+        # Bind the token to the current password hash so it is single-use.
+        token = create_password_reset_token(user.id, user.hashed_password)
         reset_url = f"{_frontend_url()}/reset-password?token={token}"
         # Sent after the response is returned; a mail failure never breaks it.
         background_tasks.add_task(
@@ -118,9 +147,11 @@ def forgot_password(
 
 
 @router.post("/reset-password", response_model=schemas.MessageResponse)
+@limiter.limit("5/minute")
 def reset_password(
     payload: schemas.ResetPasswordRequest,
     request: Request,
+    response: Response,
     db: Session = Depends(get_db),
 ) -> schemas.MessageResponse:
     """Consume a reset token and set the user's new password."""
@@ -132,12 +163,22 @@ def reset_password(
 
     claims = decode_password_reset_token(payload.token)
     user = db.get(User, int(claims["sub"]))
+    invalid = HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail="Invalid or expired reset link. Please request a new one.",
+    )
     if user is None:
         # The subject may have been deleted since the link was issued.
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Invalid or expired reset link. Please request a new one.",
-        )
+        raise invalid
+
+    # Single-use guard: the token is bound (``pwfp``) to the password hash that
+    # was current when the link was minted. Once the password changes the
+    # fingerprint no longer matches, so a replayed link is refused even though
+    # it is still cryptographically valid and unexpired.
+    expected_fp = password_fingerprint(user.hashed_password)
+    provided_fp = claims.get("pwfp") or ""
+    if not provided_fp or not hmac.compare_digest(provided_fp, expected_fp):
+        raise invalid
 
     user.hashed_password = hash_password(payload.new_password)
     db.commit()

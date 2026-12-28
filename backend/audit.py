@@ -60,6 +60,10 @@ ENCOUNTER_UPDATED = "ENCOUNTER_UPDATED"
 INVOICE_CREATED = "INVOICE_CREATED"
 INVOICE_PAID = "INVOICE_PAID"
 PASSWORD_RESET = "PASSWORD_RESET"
+# Authentication perimeter: a login attempt with bad credentials. Recorded so
+# repeated guessing against one account or from one IP is visible in the trail
+# (never stores the attempted password).
+LOGIN_FAILED = "LOGIN_FAILED"
 
 ALL_ACTIONS = (
     VIEW_PATIENT_CHART,
@@ -93,6 +97,7 @@ ALL_ACTIONS = (
     INVOICE_CREATED,
     INVOICE_PAID,
     PASSWORD_RESET,
+    LOGIN_FAILED,
 )
 
 

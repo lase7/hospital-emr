@@ -1,4 +1,5 @@
 """JWT authentication and password helpers for the Hospital EMR."""
+import hashlib
 import os
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -9,18 +10,82 @@ from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
+from config import is_production
 from database import get_db
 from models import User
 
-SECRET_KEY = (
-    os.getenv("SECRET_KEY")
+# --------------------------------------------------------------------------- #
+# Fail-closed signing key
+# --------------------------------------------------------------------------- #
+# A signing key shorter than this is brute-forcible for HS256; the placeholders
+# below are values people copy-paste from tutorials and must never reach
+# production (where a leaked key lets anyone mint valid tokens).
+MIN_SECRET_KEY_LENGTH = 32
+_DEV_SECRET_KEY = "dev-secret-change-me-in-production-please-set-SECRET_KEY"
+_PLACEHOLDER_SECRETS = {
+    "secret",
+    "changeme",
+    "change-me",
+    "change_me",
+    "dev",
+    "development",
+    "test",
+    "password",
+    "secretkey",
+    "secret-key",
+    "your-secret-key",
+    "mysecret",
+    # The known dev-only default, lower-cased for the comparison.
+    _DEV_SECRET_KEY.lower(),
+}
+
+# Login tokens last at most one clinical shift. Anything the env / caller asks
+# for beyond this is clamped down so a mis-set variable (or a rogue call) can
+# never hand out week-long bearer tokens.
+MAX_ACCESS_TOKEN_EXPIRE_MINUTES = 8 * 60  # 480 minutes == 8 hours
+
+
+def validate_secret_key(value: Optional[str], *, production: bool) -> str:
+    """Return a vetted JWT signing key, failing closed in production.
+
+    In development a missing key falls back to a well-known dev default so local
+    runs and the test suite keep working. In production a missing, short or
+    placeholder value raises :class:`RuntimeError`, refusing to start with a
+    guessable signing key.
+    """
+    if not production:
+        return value or _DEV_SECRET_KEY
+
+    candidate = (value or "").strip()
+    if not candidate:
+        raise RuntimeError(
+            "SECRET_KEY must be set when ENV=production; refusing to start."
+        )
+    if len(candidate) < MIN_SECRET_KEY_LENGTH:
+        raise RuntimeError(
+            "SECRET_KEY must be at least "
+            f"{MIN_SECRET_KEY_LENGTH} characters when ENV=production."
+        )
+    if candidate.lower() in _PLACEHOLDER_SECRETS:
+        raise RuntimeError(
+            "SECRET_KEY is a common placeholder value; generate a strong random "
+            "key before deploying to production."
+        )
+    return value  # type: ignore[return-value]
+
+
+SECRET_KEY = validate_secret_key(
     # ``EMR_SECRET_KEY`` is kept as a legacy alias for existing deployments.
-    or os.getenv("EMR_SECRET_KEY")
-    # Dev-only default; must be >= 32 bytes for HS256. Override in production.
-    or "dev-secret-change-me-in-production-please-set-SECRET_KEY"
+    os.getenv("SECRET_KEY") or os.getenv("EMR_SECRET_KEY"),
+    production=is_production(),
 )
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("EMR_TOKEN_EXPIRE_MINUTES", "120"))
+# Never hand out a token that outlives a clinic shift, even if the env asks for
+# it (a stale week-long token is a liability once a device is lost or stolen).
+ACCESS_TOKEN_EXPIRE_MINUTES = max(
+    1, min(ACCESS_TOKEN_EXPIRE_MINUTES, MAX_ACCESS_TOKEN_EXPIRE_MINUTES)
+)
 
 # Password-reset tokens are short-lived, single-purpose JWTs. The distinct
 # ``purpose`` claim stops one from ever being replayed as a normal access token
@@ -29,7 +94,9 @@ PASSWORD_RESET_PURPOSE = "password_reset"
 PASSWORD_RESET_EXPIRE_MINUTES = int(
     os.getenv("EMR_PASSWORD_RESET_EXPIRE_MINUTES", "15")
 )
-PASSWORD_MIN_LENGTH = 8
+# Minimum length for a clinic-app password, shared by every reset / registration
+# surface so the policy lives in one place.
+PASSWORD_MIN_LENGTH = 10
 # One generic message so a caller can never tell whether an email is registered
 # (prevents account enumeration).
 FORGOT_PASSWORD_MESSAGE = (
@@ -110,11 +177,18 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
 # JWT helpers
 # --------------------------------------------------------------------------- #
 def create_access_token(data: dict, expires_delta: Optional[timedelta] = None) -> str:
-    """Create a signed JWT access token."""
+    """Create a signed JWT access token, capped at one clinic shift.
+
+    The requested lifetime is clamped to ``MAX_ACCESS_TOKEN_EXPIRE_MINUTES`` so
+    neither a mis-configured environment nor a caller can mint a long-lived
+    (week-long) bearer token.
+    """
     to_encode = data.copy()
-    expire = datetime.now(timezone.utc) + (
-        expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    )
+    lifetime = expires_delta or timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
+    max_lifetime = timedelta(minutes=MAX_ACCESS_TOKEN_EXPIRE_MINUTES)
+    if lifetime > max_lifetime:
+        lifetime = max_lifetime
+    expire = datetime.now(timezone.utc) + lifetime
     to_encode.update({"exp": expire})
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)
 
@@ -142,11 +216,24 @@ def decode_access_token(token: str) -> dict:
     return payload
 
 
-def create_password_reset_token(user_id: int) -> str:
+def password_fingerprint(hashed_password: str) -> str:
+    """Short SHA-256 fingerprint of a stored password hash.
+
+    Embedded in reset tokens as ``"pwfp"`` so the token is bound to the exact
+    password it was issued against. Rotating the password (i.e. using the link
+    once) changes the hash and invalidates any still-outstanding token.
+    """
+    digest = hashlib.sha256((hashed_password or "").encode("utf-8")).hexdigest()
+    return digest[:16]
+
+
+def create_password_reset_token(user_id: int, hashed_password: str) -> str:
     """Mint a short-lived, single-purpose JWT used to reset one user's password.
 
-    The token carries ``purpose="password_reset"`` and ``sub=<user id>`` so it
-    is useless as a login credential (see :func:`decode_access_token`).
+    The token carries ``purpose="password_reset"``, ``sub=<user id>`` and a
+    ``pwfp`` fingerprint of the user's *current* password hash. The fingerprint
+    makes the link single-use: once the password changes, the token can never be
+    replayed (see the ``/auth/reset-password`` router).
     """
     now = datetime.now(timezone.utc)
     payload = {
@@ -154,6 +241,7 @@ def create_password_reset_token(user_id: int) -> str:
         "purpose": PASSWORD_RESET_PURPOSE,
         "iat": now,
         "exp": now + timedelta(minutes=PASSWORD_RESET_EXPIRE_MINUTES),
+        "pwfp": password_fingerprint(hashed_password),
     }
     return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
 

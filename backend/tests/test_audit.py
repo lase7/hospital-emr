@@ -455,7 +455,7 @@ def test_password_reset_is_audited(client, db_session, super_admin_headers):
     from conftest import create_user
 
     user = create_user(db_session, "doctor", email="audit.reset@test.local")
-    token = create_password_reset_token(user.id)
+    token = create_password_reset_token(user.id, user.hashed_password)
 
     response = client.post(
         "/auth/reset-password",
